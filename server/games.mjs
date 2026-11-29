@@ -10,7 +10,7 @@ import { createHash, randomBytes } from 'node:crypto';
 export const LIMITS = {
   games: 200,              // most games at once; the oldest finished/idle one goes first
   idleMs: 24 * 3600e3,     // a game nobody touched for a day is removed
-  log: 40,                 // recent moves kept for the page
+  log: 300,                // recent moves kept for the page (bug report 12: 40 was too few; ~15 KB per update)
   nameLength: 20,
 };
 
@@ -53,7 +53,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
       // A blank name: "Host" for whoever started the game ("You" would read wrong on friends' screens)
       return { kind: 'person', name: cleanName(s.name, i === 0 ? 'Host' : `Friend ${i}`), key: hash(key), from: i };
     });
-    const game = { id, engineId, seats: table, log: [], listeners: new Set(), timer: null, touched: now(), created: now() };
+    const game = { id, engineId, seats: table, log: [], moves: 0, listeners: new Set(), timer: null, touched: now(), created: now() };
     games.set(id, game);
     schedule(game);
     const mine = keys.find(k => k.from === 0);
@@ -109,7 +109,8 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
   function record(game, seat, move, before) {
     const v = engine.view(game.engineId, null);
     const got = before === 'marketDay' ? v.lastTake.reduce((a, b) => a + b, 0) : undefined;
-    game.log.push({ seat, move, roll: move === 'roll' ? v.lastRoll : undefined, got });
+    // n: the move's number since the game began, so the page numbers the log truly once older moves drop off
+    game.log.push({ n: ++game.moves, seat, move, roll: move === 'roll' ? v.lastRoll : undefined, got });
     if (game.log.length > LIMITS.log) game.log.shift();
     game.touched = now();
   }

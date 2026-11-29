@@ -114,7 +114,7 @@ button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid
 .pips { font: 9px system-ui, sans-serif; fill: #1d2228; text-anchor: middle; }
 .market { fill: #fffaf0; stroke: #1d2228; stroke-width: 1; }
 .market-text { font: 700 9px system-ui, sans-serif; fill: #1d2228; text-anchor: middle; dominant-baseline: central; }
-.squall { fill: none; stroke: #4a4f57; stroke-width: 3; stroke-dasharray: 3 3; }
+.squall { fill: none; stroke: #4a4f57; stroke-width: 3; }   /* dashes set on the circle to fit it exactly */
 
 .market-line { stroke: #fffaf0; stroke-width: 2; }
 
@@ -179,6 +179,49 @@ body.in-game h1 { font-size: 1.2rem; margin: 8px 0 6px; }
 .dice .total { font-weight: 700; font-size: 1.2rem; min-width: 1.5em; }
 .dice .round { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
 .board-wrap { position: relative; }
+/* The end of the game (bug report 13) */
+.game-over { border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--text); padding: 22px 28px; width: min(420px, calc(100vw - 48px)); box-sizing: border-box; text-align: center; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45); }
+.game-over[open] { animation: over-in 0.35s cubic-bezier(0.3, 1.4, 0.5, 1); }
+.game-over::backdrop { background: rgba(10, 12, 15, 0.6); }
+.game-over .trophy { font-size: 64px; line-height: 1; animation: trophy 1.2s ease-in-out 0.3s 2; }
+.game-over h2 { margin: 8px 0 4px; font-size: 2rem; }
+.game-over h2.p0 { color: var(--p0); } .game-over h2.p1 { color: var(--p1); } .game-over h2.p2 { color: var(--p2); }
+.game-over h2.p3 { color: var(--p3); } .game-over h2.p4 { color: var(--p4); } .game-over h2.p5 { color: var(--p5); }
+.game-over-text { margin: 0 0 14px; color: var(--muted); }
+.standings { list-style: none; margin: 0 0 18px; padding: 0; text-align: left; }
+.standings li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-radius: 8px; }
+.standings li.top { background: rgba(255, 212, 0, 0.18); outline: 2px solid #ffd400; }
+.standings .renown { margin-left: auto; font-weight: 700; }
+.game-over-buttons { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+a.button { display: inline-block; padding: 6px 12px; border-radius: 6px; text-decoration: none; border: 1px solid transparent; }
+a.button.primary { background: var(--sea); color: #fff; font-weight: 600; }
+@keyframes over-in { from { opacity: 0; transform: scale(0.8); } }
+@keyframes trophy { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-12deg) scale(1.1); } 75% { transform: rotate(12deg) scale(1.1); } }
+@media (prefers-reduced-motion: reduce) { .game-over[open], .game-over .trophy { animation: none; } }
+/* A new roll, big over the board for a moment (bug report 10); never takes a click */
+.roll-show { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); z-index: 5; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 28px 14px; border-radius: 18px; background: rgba(20, 24, 29, 0.82); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45); color: #fff; animation: roll-in 0.25s ease-out; }
+.roll-show[hidden] { display: none; }
+.roll-dice { display: flex; gap: 18px; }
+.die.big { width: 84px; height: 84px; border-radius: 16px; padding: 12px; border-width: 2px; box-shadow: 0 4px 0 #b9b2a3, 0 6px 14px rgba(0, 0, 0, 0.35); }
+.die.big .pip { margin: 3px; }
+.roll-show.tumbling .die.big:nth-child(1) { animation: tumble 0.3s linear infinite; }
+.roll-show.tumbling .die.big:nth-child(2) { animation: tumble 0.3s linear infinite reverse; }
+.roll-show.landed .die.big { animation: land 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.roll-total { font: 800 64px/1 system-ui, sans-serif; min-height: 64px; visibility: hidden; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.4); -webkit-text-stroke: 2px currentColor; }
+.roll-show.landed .roll-total { visibility: visible; animation: land 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.roll-total.p0 { color: #ff6b61; } .roll-total.p1 { color: #6f9cff; } .roll-total.p2 { color: var(--p2); }
+.roll-total.p3 { color: #c67ae8; } .roll-total.p4 { color: #57c977; } .roll-total.p5 { color: #c99360; }
+.roll-who { font-weight: 600; font-size: 1.05rem; visibility: hidden; }
+.roll-show.landed .roll-who { visibility: visible; }
+.roll-show.seven { background: rgba(110, 18, 18, 0.88); }
+.roll-show.seven .roll-total { color: #fff; }
+.roll-show.leaving { opacity: 0; transition: opacity 0.4s; }
+@keyframes roll-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.7); } }
+@keyframes tumble { 0% { transform: rotate(0) translateY(0); } 50% { transform: rotate(180deg) translateY(-10px); } 100% { transform: rotate(360deg) translateY(0); } }
+@keyframes land { from { transform: scale(1.35); } }
+/* Phones: smaller, and lower, clear of the toast at the board's top */
+@media (max-width: 600px) { .roll-show { top: 58%; padding: 10px 18px 8px; gap: 3px; border-radius: 14px; } .roll-dice { gap: 12px; } .die.big { width: 48px; height: 48px; padding: 7px; border-radius: 10px; } .die.big .pip { margin: 1.5px; } .roll-total { font-size: 36px; min-height: 36px; -webkit-text-stroke-width: 1px; } .roll-who { font-size: 0.9rem; } }
+@media (prefers-reduced-motion: reduce) { .roll-show, .roll-show.landed .die.big, .roll-show.landed .roll-total { animation: none; } .roll-show.leaving { transition: none; } }
 .toast { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); margin: 0; padding: 8px 14px; border-radius: 8px; background: rgba(20, 24, 29, 0.88); color: #fff; font-weight: 600; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3); max-width: calc(100% - 24px); text-align: center; pointer-events: none; }
 
 /* Tabs */
@@ -271,8 +314,8 @@ body.in-game h1 { font-size: 1.2rem; margin: 8px 0 6px; }
 .building.p0 { fill: var(--p0); } .building.p1 { fill: var(--p1); } .building.p2 { fill: var(--p2); } .building.p3 { fill: var(--p3); }
 .building.p4 { fill: var(--p4); } .building.p5 { fill: var(--p5); }
 /* What just happened: producing hexes flash; new pieces glow */
-.token.flash { animation: flash 1.8s ease-out; }
-@keyframes flash { 0%, 40% { fill: #ffd400; stroke: #ffd400; stroke-width: 6; } 100% { fill: #fffaf0; stroke-width: 1; } }
+.token.flash { animation: flash 3.6s ease-out; }   /* still lit after the big roll fades (2.6 s) */
+@keyframes flash { 0%, 70% { fill: #ffd400; stroke: #ffd400; stroke-width: 6; } 100% { fill: #fffaf0; stroke-width: 1; } }
 .building.new, .road.new, .squall.new { animation: glow 2s ease-out; }
 @keyframes glow { 0%, 50% { filter: drop-shadow(0 0 6px #ffd400) drop-shadow(0 0 3px #fff); } 100% { filter: none; } }
 @media (prefers-reduced-motion: reduce) { .token.flash, .building.new, .road.new, .squall.new { animation: none; } }

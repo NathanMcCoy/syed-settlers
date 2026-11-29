@@ -312,6 +312,159 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  // Bug report 10: the roll in the turn bar was too small to notice. Each roll now shows big over the board.
+  for (const still of [false, true]) {
+    test(`${name}: your roll shows big over the board, lands on the real dice and never takes a click${still ? ' (reduced motion: no tumble)' : ''}`, async () => {
+      const { browser, page, errors } = await open(type);
+      try {
+        if (still) await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.goto(base + '/');
+        await page.click('[data-seat="2"][data-kind=""]');   // you and one bot
+        await page.click('button[type="submit"]');
+        await page.waitForSelector('#board svg');
+        // Through setup by clicking, to the first time it's ours to roll
+        for (let i = 0; i < 100; i++) {
+          const mine = await page.evaluate(() => document.body.dataset.myTurn === 'true');
+          if (!mine) { await page.waitForTimeout(25); continue; }
+          if (await page.locator('#choices button', { hasText: 'Roll' }).count()) break;
+          const before = await page.evaluate(() => document.querySelector('#log').textContent);
+          if (await page.locator('.target.corner').count()) await page.locator('.target.corner').first().click({ force: true });
+          else if (await page.locator('.target.edge').count()) await page.locator('.target.edge').first().click({ force: true });
+          else if (await page.locator('#choices button').count()) await page.locator('#choices button').first().click();
+          await page.waitForFunction(b => document.querySelector('#log').textContent !== b, before, { timeout: 5000 });
+        }
+        await page.locator('#choices button', { hasText: 'Roll' }).click();
+        await page.waitForFunction(() => {
+          const box = document.querySelector('#roll-show');
+          return !box.hidden && box.querySelector('.roll-who')?.textContent.startsWith('You rolled');
+        });
+        const first = await page.evaluate(() => document.querySelector('#roll-show').className);
+        if (still) assert.match(first, /landed/, 'with reduced motion it lands at once');
+        assert.equal(/tumbling/.test(first), !still, `tumbles only with motion (${first})`);
+        // It never takes a click: what's under its middle is the board, not it
+        const under = await page.evaluate(() => {
+          const r = document.querySelector('#roll-show').getBoundingClientRect();
+          return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('#roll-show') === null;
+        });
+        assert.ok(under, 'a click in its middle reaches the board');
+        // It lands on the real roll: the same faces as the turn bar, and their total
+        await page.waitForSelector('#roll-show.landed');
+        const shown = await page.evaluate(() => ({
+          big: [...document.querySelectorAll('#roll-show .die')].map(d => Number(d.dataset.face)),
+          bar: [...document.querySelectorAll('#dice .die')].map(d => Number(d.dataset.face)),
+          total: Number(document.querySelector('#roll-show .roll-total').textContent),
+          bigPips: document.querySelectorAll('#roll-show .pip').length,
+        }));
+        assert.deepEqual(shown.big, shown.bar);
+        assert.equal(shown.total, shown.bar[0] + shown.bar[1]);
+        assert.equal(shown.bigPips, shown.total, 'the faces drawn add up to the total');
+        assert.ok(shown.big.every(n => n >= 1 && n <= 6));
+        // Then it goes away by itself
+        await page.waitForSelector('#roll-show', { state: 'hidden', timeout: 5000 });
+        assert.deepEqual(errors, []);
+      } finally {
+        await browser.close();
+      }
+    });
+  }
+
+  // Bug reports 11 and 12: the squall's dashes fit its circle exactly; the log reads oldest first, numbered
+  // from the game's start, and opens at the newest move
+  test(`${name}: the squall's dashes fit its circle, and the log reads oldest first from move 1`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      // Moves made through the API (whatever the dice), so the page opens on a log longer than the old 12
+      const { id, seat, key } = await (await fetch(fastBase + '/api/games', { method: 'POST', body: JSON.stringify({ seats: [{ kind: 'person', name: 'Tester' }, { kind: 'bot' }] }) })).json();
+      let g;
+      for (let i = 0; i < 400; i++) {
+        g = await (await fetch(`${fastBase}/api/games/${id}?k=${key}`)).json();
+        if (g.log.length > 20 || g.view.phase === 'over') break;
+        if (g.view.toAct !== seat) { await new Promise(r => setTimeout(r, 5)); continue; }
+        const legal = g.view.legal;
+        await fetch(`${fastBase}/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k: key, move: legal.find(m => m === 'roll') ?? legal.find(m => m === 'end') ?? legal[0] }) });
+      }
+      assert.ok(g.log.length > 20, `played past 20 moves (${g.log.length})`);
+      await page.goto(`${fastBase}/?g=${id}#k=${key}`);
+      await page.waitForSelector('#board svg circle.squall');
+      const fit = await page.evaluate(() => {
+        const c = document.querySelector('circle.squall');
+        const [dash, gap] = c.getAttribute('stroke-dasharray').split(/[ ,]+/).map(Number);
+        return { repeats: (2 * Math.PI * c.r.baseVal.value) / (dash + gap), dash, gap };
+      });
+      assert.ok(Math.abs(fit.repeats - Math.round(fit.repeats)) < 1e-6, `a whole number of dashes (${fit.repeats})`);
+      assert.ok(fit.dash > 2 && fit.dash < 4 && fit.dash === fit.gap, `dashes about as before (${fit.dash})`);
+      await page.click('[data-tab="log"]');
+      const log = await page.evaluate(() => {
+        const ol = document.querySelector('#log');
+        return { reversed: ol.reversed, start: ol.start, items: [...ol.children].map(li => li.textContent), atBottom: ol.scrollHeight - ol.scrollTop - ol.clientHeight < 2, scrolls: ol.scrollHeight > ol.clientHeight };
+      });
+      assert.ok(log.items.length > 12, `more than 12 moves shown (${log.items.length})`);
+      assert.equal(log.reversed, false, 'oldest first');
+      assert.equal(log.start, 1, 'numbered from the first move of the game');
+      assert.match(log.items[0], /Hut/, `the first line is the first setup Hut (${log.items[0]})`);
+      assert.ok(log.scrolls, 'long enough to scroll');
+      assert.ok(log.atBottom, 'opens at the newest move');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  // Bug report 13: a win was one line in the turn bar. The end now pops up over the page, once per game.
+  test(`${name}: the end of the game pops up with the winner and standings, once`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      const { id, seat, key } = await (await fetch(fastBase + '/api/games', { method: 'POST', body: JSON.stringify({ seats: [{ kind: 'person', name: 'Tester' }, { kind: 'bot' }], settings: { rounds: 1 } }) })).json();
+      const game = () => fetch(`${fastBase}/api/games/${id}?k=${key}`).then(r => r.json());
+      const play = async () => {
+        const g = await game();
+        if (g.view.phase === 'over' || g.view.toAct !== seat) return g;
+        const legal = g.view.legal;
+        const move = legal.find(m => m === 'roll') ?? legal.find(m => m === 'end') ?? legal[0];
+        await fetch(`${fastBase}/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k: key, move }) });
+        return null;
+      };
+      // Open the page while the game is still on, then finish it: the popup arrives with the live update
+      await page.goto(`${fastBase}/?g=${id}#k=${key}`);
+      await page.waitForSelector('#board svg');
+      assert.equal(await page.locator('#game-over').evaluate(d => d.open), false, 'nothing while the game is on');
+      let g = null;
+      for (let i = 0; i < 400; i++) {
+        g = await play();
+        if (g?.view.phase === 'over') break;
+        await new Promise(r => setTimeout(r, 5));
+      }
+      assert.equal(g?.view.phase, 'over', 'the one round finished');
+      await page.waitForFunction(() => document.querySelector('#game-over').open);
+      const shown = await page.evaluate(() => ({
+        title: document.querySelector('#game-over-title').textContent,
+        text: document.querySelector('#game-over-text').textContent,
+        rows: [...document.querySelectorAll('#game-over-standings li')].map(li => ({ name: li.querySelector('strong').textContent, renown: parseInt(li.querySelector('.renown').textContent, 10), top: li.classList.contains('top') })),
+        focused: document.activeElement?.id,
+      }));
+      const v = g.view;
+      const want = v.winner === null ? 'It’s a draw!' : v.winner === seat ? 'You win!' : `${g.seats[v.winner].name} wins!`;
+      assert.equal(shown.title, want);
+      assert.match(shown.text, /rounds are up/);
+      assert.equal(shown.rows.length, 2);
+      assert.ok(shown.rows[0].renown >= shown.rows[1].renown, 'highest Renown first');
+      assert.ok(shown.rows.some(r => r.name === 'Tester (you)'));
+      if (v.winner !== null) assert.ok(shown.rows[0].top, 'the winner is marked');
+      assert.equal(shown.focused, 'game-over-close', 'focus on Look at the board');
+      assert.equal(await page.getAttribute('#game-over a', 'href'), '/');
+      // Closed, it stays closed: a reload of the finished game doesn't bring it back
+      await page.click('#game-over-close');
+      assert.equal(await page.locator('#game-over').evaluate(d => d.open), false);
+      await page.reload();
+      await page.waitForSelector('#board svg');
+      await page.waitForFunction(() => document.body.dataset.phase === 'over');
+      assert.equal(await page.locator('#game-over').evaluate(d => d.open), false, 'once per game');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: the Build shop lights only what you pick, and an offer to a bot gets an answer`, async () => {
     const { browser, page, errors } = await open(type);
     try {

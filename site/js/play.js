@@ -218,6 +218,8 @@ async function game(gameId) {
     if (e.key === 'Escape' && mode) { mode = null; moveFrom = null; render(snap); }
   });
   for (const t of document.querySelectorAll('[role="tab"]')) t.addEventListener('click', () => showTab(t.dataset.tab));
+  // The end-of-game popup: closed by its button or Escape (shown once per game, see showGameOver)
+  $('game-over-close').addEventListener('click', () => $('game-over').close());
   // A game you just started with friends opens on its invite links, once
   if (!$('tab-invite').hidden && !store.get(`settlers.shown.${id}`)) {
     store.set(`settlers.shown.${id}`, '1');
@@ -238,6 +240,7 @@ function showTab(name, remember = true) {
     $(`panel-${t.dataset.tab}`).hidden = !on;
   }
   if (remember) store.set('settlers.tab', name);
+  if (name === 'log') $('log').scrollTop = $('log').scrollHeight;   // opens at the newest move
 }
 const currentTab = () => document.querySelector('[role="tab"][aria-selected="true"]')?.dataset.tab;
 
@@ -334,6 +337,7 @@ function render(data) {
   drawCity(v);
   drawCoins(v);
   drawLog();
+  showGameOver(v);
   $('trade-empty').hidden = !$('offer-box').hidden || !$('trade-box').hidden || !$('deal-box').hidden || !$('coin-box').hidden;
   document.body.dataset.phase = v.phase;
   document.body.dataset.myTurn = String(v.toAct === v.you && v.phase !== 'over');
@@ -464,7 +468,10 @@ function drawPieces(v, before) {
   // (The Pirate Islands has no squall)
   if (board.island.hexes[v.squall]) {
     const sq = centre(board.island.hexes[v.squall]);
-    layers.squall.append(el('circle', { cx: sq.x, cy: sq.y, r: SIZE * 0.6, class: `squall${before && before.squall !== v.squall ? ' new' : ''}` }));
+    // Dashes that fit the circle exactly (bug report 11: 3 + 3 left a longer dash where it closes)
+    const around = 2 * Math.PI * SIZE * 0.6;
+    const dash = around / (2 * Math.round(around / 6));
+    layers.squall.append(el('circle', { cx: sq.x, cy: sq.y, r: SIZE * 0.6, 'stroke-dasharray': `${dash} ${dash}`, class: `squall${before && before.squall !== v.squall ? ' new' : ''}` }));
   }
   // The Pirate Islands: the fleet, each fortress (lairs left) and beachhead, and warships
   if (v.fleet !== null && v.fleet !== undefined) {
@@ -560,6 +567,53 @@ function drawCityPieces(v) {
 
 // The last roll as two dice faces (pips on a 3 × 3 grid)
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+function dieFace(die, n) {
+  die.replaceChildren(...Array.from({ length: 9 }, (_, i) => {
+    const pip = document.createElement('span');
+    if (PIPS[n].includes(i)) pip.className = 'pip';
+    return pip;
+  }));
+  die.dataset.face = n;
+}
+
+// A new roll, big over the board (bug report 10: the turn bar's small dice went unnoticed). The dice tumble
+// for a moment, land on the real faces with the total under them in the roller's colour, then fade. It never
+// takes a click (pointer-events: none) and, with reduced motion, simply appears and fades.
+const ROLL_TUMBLE_MS = 600;
+const ROLL_SHOW_MS = 2600;
+let rollTimers = [];
+function rollShow(seat, dice, total, who) {
+  const box = $('roll-show');
+  for (const t of rollTimers) clearTimeout(t);
+  rollTimers = [];
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const faces = dice.map(() => Object.assign(document.createElement('span'), { className: 'die big' }));
+  const sum = Object.assign(document.createElement('span'), { className: `roll-total p${seat}`, textContent: total });
+  const line = Object.assign(document.createElement('span'), { className: 'roll-who', textContent: total === 7 ? `${who} rolled 7: the squall moves!` : `${who} rolled` });
+  const row = Object.assign(document.createElement('span'), { className: 'roll-dice' });
+  row.append(...faces);
+  box.replaceChildren(row, sum, line);
+  box.className = `roll-show${total === 7 ? ' seven' : ''}`;
+  box.dataset.total = total;
+  box.hidden = false;
+  const land = () => {
+    faces.forEach((f, k) => dieFace(f, dice[k]));
+    box.classList.add('landed');
+  };
+  if (still) land();
+  else {
+    // Random faces while tumbling, for the look only: the real roll is the server's
+    box.classList.add('tumbling');
+    const spin = () => faces.forEach(f => dieFace(f, 1 + Math.floor(Math.random() * 6)));
+    spin();
+    const every = setInterval(spin, 75);
+    rollTimers.push(setTimeout(() => { clearInterval(every); box.classList.remove('tumbling'); land(); }, ROLL_TUMBLE_MS));
+    rollTimers.push(every);
+  }
+  rollTimers.push(setTimeout(() => box.classList.add('leaving'), ROLL_SHOW_MS - 400));
+  rollTimers.push(setTimeout(() => { box.hidden = true; box.className = 'roll-show'; }, ROLL_SHOW_MS));
+}
+
 function drawDice(v) {
   const box = $('dice');
   const parts = [];
@@ -574,11 +628,7 @@ function drawDice(v) {
     parts.push(...v.dice.map(n => {
       const die = document.createElement('span');
       die.className = 'die';
-      for (let i = 0; i < 9; i++) {
-        const pip = document.createElement('span');
-        if (PIPS[n].includes(i)) pip.className = 'pip';
-        die.append(pip);
-      }
+      dieFace(die, n);
       return die;
     }), Object.assign(document.createElement('span'), { className: 'total', textContent: v.dice[0] + v.dice[1] }));
     // The city expansion's event die: a ship (the raiders come closer) or a track's gate
@@ -619,6 +669,7 @@ function showRoll(v, before) {
     }
   }
   const who = last.seat === v.you ? 'You' : nameOf(last.seat);
+  if (v.dice && v.dice[0] + v.dice[1] === total) rollShow(last.seat, v.dice, total, who);
   let text = `${who} rolled ${total}.`;
   if (v.city) text += cityRollText(v, before.view);
   if (total === 7) text += v.city && !v.city.landed ? ' Big hands lose half (no squall before the raiders land).' : ' The squall moves.';
@@ -1708,13 +1759,48 @@ function describe(entry) {
   }
 }
 
+// The end of the game, announced over the page (bug report 13: a line in the turn bar went unnoticed). Shown
+// when the game ends, or when a finished game is opened, once per game in this browser.
+function showGameOver(v) {
+  const box = $('game-over');
+  if (v.phase !== 'over' || box.open || store.get(`settlers.over.${id}`)) return;
+  const won = v.winner;
+  $('game-over-title').textContent = won === null ? 'It’s a draw!' : won === v.you ? 'You win!' : `${nameOf(won)} wins!`;
+  $('game-over-title').className = won === null ? '' : `p${won}`;
+  $('game-over-trophy').hidden = won === null;
+  $('game-over-text').textContent = status(v);
+  // Final standings: Renown, highest first (ties in seat order), with each one's titles
+  const order = v.players.map((p, s) => s).sort((a, b) => v.players[b].renown - v.players[a].renown || a - b);
+  $('game-over-standings').replaceChildren(...order.map(s => {
+    const li = document.createElement('li');
+    li.className = s === won ? 'top' : '';
+    const dot = Object.assign(document.createElement('span'), { className: `dot p${s}` });
+    const name = Object.assign(document.createElement('strong'), { textContent: `${nameOf(s)}${s === v.you ? ' (you)' : ''}` });
+    const renown = Object.assign(document.createElement('span'), { className: 'renown', textContent: `${v.players[s].renown} Renown` });
+    li.append(dot, name, renown);
+    for (const t of v.titles ?? []) {
+      if (t.holder === s) li.append(Object.assign(document.createElement('span'), { className: 'title-badge', textContent: TITLE_NAMES[t.name] ?? t.name }));
+    }
+    return li;
+  }));
+  store.set(`settlers.over.${id}`, '1');   // announced: a reload of the finished game doesn't repeat it
+  box.showModal();
+  $('game-over-close').focus();
+}
+
+// The log, oldest at the top and newest at the bottom, numbered from the game's start (bug report 12). It
+// follows new moves unless you've scrolled up to read older ones.
 function drawLog() {
-  $('log').replaceChildren(...snap.log.slice(-12).reverse().map(entry => {
+  const box = $('log');
+  const following = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+  box.start = snap.log[0]?.n ?? 1;
+  box.replaceChildren(...snap.log.map(entry => {
     const li = document.createElement('li');
     li.className = `p${entry.seat}`;
     li.textContent = describe(entry);
     return li;
   }));
+  if (following) box.scrollTop = box.scrollHeight;
 }
 
 function showInvites() {
