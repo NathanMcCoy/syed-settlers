@@ -238,6 +238,7 @@ function showTab(name, remember = true) {
     $(`panel-${t.dataset.tab}`).hidden = !on;
   }
   if (remember) store.set('settlers.tab', name);
+  if (name === 'log') $('log').scrollTop = $('log').scrollHeight;   // opens at the newest move
 }
 const currentTab = () => document.querySelector('[role="tab"][aria-selected="true"]')?.dataset.tab;
 
@@ -464,7 +465,10 @@ function drawPieces(v, before) {
   // (The Pirate Islands has no squall)
   if (board.island.hexes[v.squall]) {
     const sq = centre(board.island.hexes[v.squall]);
-    layers.squall.append(el('circle', { cx: sq.x, cy: sq.y, r: SIZE * 0.6, class: `squall${before && before.squall !== v.squall ? ' new' : ''}` }));
+    // Dashes that fit the circle exactly (bug report 11: 3 + 3 left a longer dash where it closes)
+    const around = 2 * Math.PI * SIZE * 0.6;
+    const dash = around / (2 * Math.round(around / 6));
+    layers.squall.append(el('circle', { cx: sq.x, cy: sq.y, r: SIZE * 0.6, 'stroke-dasharray': `${dash} ${dash}`, class: `squall${before && before.squall !== v.squall ? ' new' : ''}` }));
   }
   // The Pirate Islands: the fleet, each fortress (lairs left) and beachhead, and warships
   if (v.fleet !== null && v.fleet !== undefined) {
@@ -1752,13 +1756,19 @@ function describe(entry) {
   }
 }
 
+// The log, oldest at the top and newest at the bottom, numbered from the game's start (bug report 12). It
+// follows new moves unless you've scrolled up to read older ones.
 function drawLog() {
-  $('log').replaceChildren(...snap.log.slice(-12).reverse().map(entry => {
+  const box = $('log');
+  const following = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+  box.start = snap.log[0]?.n ?? 1;
+  box.replaceChildren(...snap.log.map(entry => {
     const li = document.createElement('li');
     li.className = `p${entry.seat}`;
     li.textContent = describe(entry);
     return li;
   }));
+  if (following) box.scrollTop = box.scrollHeight;
 }
 
 function showInvites() {

@@ -368,6 +368,51 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     });
   }
 
+  // Bug reports 11 and 12: the squall's dashes fit its circle exactly; the log reads oldest first, numbered
+  // from the game's start, and opens at the newest move
+  test(`${name}: the squall's dashes fit its circle, and the log reads oldest first from move 1`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      await page.goto(base + '/');
+      await page.click('[data-seat="2"][data-kind=""]');   // you and one bot
+      await page.click('button[type="submit"]');
+      await page.waitForSelector('#board svg circle.squall');
+      const fit = await page.evaluate(() => {
+        const c = document.querySelector('circle.squall');
+        const [dash, gap] = c.getAttribute('stroke-dasharray').split(/[ ,]+/).map(Number);
+        return { repeats: (2 * Math.PI * c.r.baseVal.value) / (dash + gap), dash, gap };
+      });
+      assert.ok(Math.abs(fit.repeats - Math.round(fit.repeats)) < 1e-6, `a whole number of dashes (${fit.repeats})`);
+      assert.ok(fit.dash > 2 && fit.dash < 4 && fit.dash === fit.gap, `dashes about as before (${fit.dash})`);
+      // Setup by clicking until more than 12 moves are in the log (the old page showed 12)
+      for (let i = 0; i < 100; i++) {
+        const count = await page.locator('#log li').count();
+        if (count > 12) break;
+        if (!(await page.evaluate(() => document.body.dataset.myTurn === 'true'))) { await page.waitForTimeout(25); continue; }
+        const before = await page.evaluate(() => document.querySelector('#log').textContent);
+        if (await page.locator('.target.corner').count()) await page.locator('.target.corner').first().click({ force: true });
+        else if (await page.locator('.target.edge').count()) await page.locator('.target.edge').first().click({ force: true });
+        else if (await page.locator('#choices button', { hasText: 'Roll' }).count()) await page.locator('#choices button', { hasText: 'Roll' }).click();
+        else if (await page.locator('#choices button', { hasText: 'End turn' }).count()) await page.locator('#choices button', { hasText: 'End turn' }).click();
+        else if (await page.locator('#choices button').count()) await page.locator('#choices button').first().click();
+        await page.waitForFunction(b => document.querySelector('#log').textContent !== b, before, { timeout: 5000 });
+      }
+      await page.click('[data-tab="log"]');
+      const log = await page.evaluate(() => {
+        const ol = document.querySelector('#log');
+        return { reversed: ol.reversed, start: ol.start, items: [...ol.children].map(li => li.textContent), atBottom: ol.scrollHeight - ol.scrollTop - ol.clientHeight < 2, scrolls: ol.scrollHeight > ol.clientHeight };
+      });
+      assert.ok(log.items.length > 12, `more than 12 moves shown (${log.items.length})`);
+      assert.equal(log.reversed, false, 'oldest first');
+      assert.equal(log.start, 1, 'numbered from the first move of the game');
+      assert.match(log.items[0], /Hut/, `the first line is the first setup Hut (${log.items[0]})`);
+      if (log.scrolls) assert.ok(log.atBottom, 'opens at the newest move');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: the Build shop lights only what you pick, and an offer to a bot gets an answer`, async () => {
     const { browser, page, errors } = await open(type);
     try {

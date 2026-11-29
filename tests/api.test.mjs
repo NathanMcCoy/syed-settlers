@@ -2,6 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { start } from '../server/server.mjs';
+import { LIMITS } from '../server/games.mjs';
 
 const server = await start({ port: 0, host: '127.0.0.1', botDelay: 0 });
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -390,4 +391,31 @@ test('a sea game of bots finishes through the server, with gold, ships and the i
   assert.ok(ships > 0, 'ships were built');
   assert.ok(end.view.players[end.view.winner].renown >= 14);
   console.log(`sea game: ${ships} ships at most, island-bonus tokens up to ${tokens}`);
+});
+
+// Bug report 12: the page showed only 12 moves, newest first. The server now keeps more, each numbered from the
+// game's start, so the page can show them oldest first with true numbers after older ones drop off.
+test('the log numbers every move from the start and keeps the newest when it drops old ones', async () => {
+  const kept = LIMITS.log;
+  assert.ok(kept >= 300, `keeps a long log (${kept})`);
+  LIMITS.log = 10;
+  try {
+    const { id, seat, key } = await (await post('/api/games', { seats: [{ kind: 'person', name: 'Tester' }, { kind: 'bot' }] })).json();
+    let g;
+    for (let i = 0; i < 200; i++) {
+      g = await getJson(`/api/games/${id}?k=${key}`);
+      if (g.log.length && g.log.at(-1).n > 25) break;
+      if (g.view.toAct === seat && g.view.phase !== 'over') {
+        const legal = g.view.legal;
+        const move = legal.find(m => m === 'roll') ?? legal.find(m => m === 'end') ?? legal[0];
+        await post(`/api/games/${id}/move`, { k: key, move });
+      } else await new Promise(r => setTimeout(r, 10));
+    }
+    assert.ok(g.log.at(-1).n > 25, 'played past the limit');
+    assert.equal(g.log.length, 10, 'only the newest 10 kept');
+    g.log.forEach((entry, k) => assert.equal(entry.n, g.log[0].n + k, 'numbered one after another'));
+    assert.ok(g.log[0].n > 1, 'the first kept is a later move, not numbered 1');
+  } finally {
+    LIMITS.log = kept;
+  }
 });
