@@ -20,7 +20,7 @@ These are requirements, not just the current state:
   even one person against bots, so the server holds the dice and the cards, and bots keep playing
   whoever is connected. Each page only gets what its own seat may see. Bots get the same view, with
   no peeking.
-- **Every balance knob is a setting** (`engine/src/settings.rs`, marked ⚙ in RULES.md), checked
+- **Every balance knob is a setting** (all listed in `engine/src/settings.rs`), checked
   against its allowed range. The page builds its controls from the engine's own list.
 - **Seeded randomness:** the same seed and settings always make the same island, so games can be
   replayed and tested.
