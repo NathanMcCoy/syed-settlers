@@ -419,3 +419,29 @@ test('the log numbers every move from the start and keeps the newest when it dro
     LIMITS.log = kept;
   }
 });
+
+// A 7 that costs several cards was one log line per card ("lost a Timber" x4). Cards one player loses in a
+// row are now one entry, counting each kind.
+test('cards one player loses in a row are one log entry', async () => {
+  const { id, seat, key } = await (await post('/api/games', { seats: [{ kind: 'person', name: 'Tester' }, { kind: 'bot' }, { kind: 'bot' }], settings: { 'discard.over': 4 } })).json();
+  const lostSum = entry => Object.values(entry.lost ?? {}).reduce((a, b) => a + b, 0);
+  let g;
+  for (let i = 0; i < 3000; i++) {
+    g = await getJson(`/api/games/${id}?k=${key}`);
+    // Stop once a 2-card discard is done and the game waits on us, so the log can't change under the test
+    const done = g.log.findIndex(e => lostSum(e) >= 2);
+    if ((done >= 0 && done < g.log.length - 1 && g.view.toAct === seat) || g.view.phase === 'over') break;
+    if (g.view.toAct !== seat) { await new Promise(r => setTimeout(r, 2)); continue; }
+    const legal = g.view.legal;
+    await post(`/api/games/${id}/move`, { k: key, move: legal.find(m => m === 'roll') ?? legal.find(m => m === 'end') ?? legal[0] });
+  }
+  const merged = g.log.find(e => lostSum(e) >= 2);
+  assert.ok(merged, 'someone lost 2 or more cards to one 7');
+  assert.equal(merged.move.split(' ')[0], 'discard');
+  for (const [card, count] of Object.entries(merged.lost)) assert.ok(Number(card) >= 0 && count >= 1);
+  // Never two discard entries in a row for the same player, and the numbering has no gaps
+  g.log.forEach((e, k) => {
+    if (k) assert.equal(e.n, g.log[k - 1].n + 1, 'numbered one after another');
+    if (k && e.lost) assert.ok(!(g.log[k - 1].lost && g.log[k - 1].seat === e.seat), 'one entry per player per discard');
+  });
+});
