@@ -560,6 +560,53 @@ function drawCityPieces(v) {
 
 // The last roll as two dice faces (pips on a 3 × 3 grid)
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+function dieFace(die, n) {
+  die.replaceChildren(...Array.from({ length: 9 }, (_, i) => {
+    const pip = document.createElement('span');
+    if (PIPS[n].includes(i)) pip.className = 'pip';
+    return pip;
+  }));
+  die.dataset.face = n;
+}
+
+// A new roll, big over the board (bug report 10: the turn bar's small dice went unnoticed). The dice tumble
+// for a moment, land on the real faces with the total under them in the roller's colour, then fade. It never
+// takes a click (pointer-events: none) and, with reduced motion, simply appears and fades.
+const ROLL_TUMBLE_MS = 600;
+const ROLL_SHOW_MS = 2600;
+let rollTimers = [];
+function rollShow(seat, dice, total, who) {
+  const box = $('roll-show');
+  for (const t of rollTimers) clearTimeout(t);
+  rollTimers = [];
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const faces = dice.map(() => Object.assign(document.createElement('span'), { className: 'die big' }));
+  const sum = Object.assign(document.createElement('span'), { className: `roll-total p${seat}`, textContent: total });
+  const line = Object.assign(document.createElement('span'), { className: 'roll-who', textContent: total === 7 ? `${who} rolled 7: the squall moves!` : `${who} rolled` });
+  const row = Object.assign(document.createElement('span'), { className: 'roll-dice' });
+  row.append(...faces);
+  box.replaceChildren(row, sum, line);
+  box.className = `roll-show${total === 7 ? ' seven' : ''}`;
+  box.dataset.total = total;
+  box.hidden = false;
+  const land = () => {
+    faces.forEach((f, k) => dieFace(f, dice[k]));
+    box.classList.add('landed');
+  };
+  if (still) land();
+  else {
+    // Random faces while tumbling, for the look only: the real roll is the server's
+    box.classList.add('tumbling');
+    const spin = () => faces.forEach(f => dieFace(f, 1 + Math.floor(Math.random() * 6)));
+    spin();
+    const every = setInterval(spin, 75);
+    rollTimers.push(setTimeout(() => { clearInterval(every); box.classList.remove('tumbling'); land(); }, ROLL_TUMBLE_MS));
+    rollTimers.push(every);
+  }
+  rollTimers.push(setTimeout(() => box.classList.add('leaving'), ROLL_SHOW_MS - 400));
+  rollTimers.push(setTimeout(() => { box.hidden = true; box.className = 'roll-show'; }, ROLL_SHOW_MS));
+}
+
 function drawDice(v) {
   const box = $('dice');
   const parts = [];
@@ -574,11 +621,7 @@ function drawDice(v) {
     parts.push(...v.dice.map(n => {
       const die = document.createElement('span');
       die.className = 'die';
-      for (let i = 0; i < 9; i++) {
-        const pip = document.createElement('span');
-        if (PIPS[n].includes(i)) pip.className = 'pip';
-        die.append(pip);
-      }
+      dieFace(die, n);
       return die;
     }), Object.assign(document.createElement('span'), { className: 'total', textContent: v.dice[0] + v.dice[1] }));
     // The city expansion's event die: a ship (the raiders come closer) or a track's gate
@@ -619,6 +662,7 @@ function showRoll(v, before) {
     }
   }
   const who = last.seat === v.you ? 'You' : nameOf(last.seat);
+  if (v.dice && v.dice[0] + v.dice[1] === total) rollShow(last.seat, v.dice, total, who);
   let text = `${who} rolled ${total}.`;
   if (v.city) text += cityRollText(v, before.view);
   if (total === 7) text += v.city && !v.city.landed ? ' Big hands lose half (no squall before the raiders land).' : ' The squall moves.';

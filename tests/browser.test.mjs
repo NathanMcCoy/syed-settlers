@@ -312,6 +312,62 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  // Bug report 10: the roll in the turn bar was too small to notice. Each roll now shows big over the board.
+  for (const still of [false, true]) {
+    test(`${name}: your roll shows big over the board, lands on the real dice and never takes a click${still ? ' (reduced motion: no tumble)' : ''}`, async () => {
+      const { browser, page, errors } = await open(type);
+      try {
+        if (still) await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.goto(base + '/');
+        await page.click('[data-seat="2"][data-kind=""]');   // you and one bot
+        await page.click('button[type="submit"]');
+        await page.waitForSelector('#board svg');
+        // Through setup by clicking, to the first time it's ours to roll
+        for (let i = 0; i < 100; i++) {
+          const mine = await page.evaluate(() => document.body.dataset.myTurn === 'true');
+          if (!mine) { await page.waitForTimeout(25); continue; }
+          if (await page.locator('#choices button', { hasText: 'Roll' }).count()) break;
+          const before = await page.evaluate(() => document.querySelector('#log').textContent);
+          if (await page.locator('.target.corner').count()) await page.locator('.target.corner').first().click({ force: true });
+          else if (await page.locator('.target.edge').count()) await page.locator('.target.edge').first().click({ force: true });
+          else if (await page.locator('#choices button').count()) await page.locator('#choices button').first().click();
+          await page.waitForFunction(b => document.querySelector('#log').textContent !== b, before, { timeout: 5000 });
+        }
+        await page.locator('#choices button', { hasText: 'Roll' }).click();
+        await page.waitForFunction(() => {
+          const box = document.querySelector('#roll-show');
+          return !box.hidden && box.querySelector('.roll-who')?.textContent.startsWith('You rolled');
+        });
+        const first = await page.evaluate(() => document.querySelector('#roll-show').className);
+        if (still) assert.match(first, /landed/, 'with reduced motion it lands at once');
+        assert.equal(/tumbling/.test(first), !still, `tumbles only with motion (${first})`);
+        // It never takes a click: what's under its middle is the board, not it
+        const under = await page.evaluate(() => {
+          const r = document.querySelector('#roll-show').getBoundingClientRect();
+          return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('#roll-show') === null;
+        });
+        assert.ok(under, 'a click in its middle reaches the board');
+        // It lands on the real roll: the same faces as the turn bar, and their total
+        await page.waitForSelector('#roll-show.landed');
+        const shown = await page.evaluate(() => ({
+          big: [...document.querySelectorAll('#roll-show .die')].map(d => Number(d.dataset.face)),
+          bar: [...document.querySelectorAll('#dice .die')].map(d => Number(d.dataset.face)),
+          total: Number(document.querySelector('#roll-show .roll-total').textContent),
+          bigPips: document.querySelectorAll('#roll-show .pip').length,
+        }));
+        assert.deepEqual(shown.big, shown.bar);
+        assert.equal(shown.total, shown.bar[0] + shown.bar[1]);
+        assert.equal(shown.bigPips, shown.total, 'the faces drawn add up to the total');
+        assert.ok(shown.big.every(n => n >= 1 && n <= 6));
+        // Then it goes away by itself
+        await page.waitForSelector('#roll-show', { state: 'hidden', timeout: 5000 });
+        assert.deepEqual(errors, []);
+      } finally {
+        await browser.close();
+      }
+    });
+  }
+
   test(`${name}: the Build shop lights only what you pick, and an offer to a bot gets an answer`, async () => {
     const { browser, page, errors } = await open(type);
     try {
