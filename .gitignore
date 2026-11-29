@@ -6,3 +6,7 @@ Thumbs.db
 desktop.ini
 .vscode/
 engine/target/
+
+# Design notes kept on this PC only
+/EXPANSIONS.md
+/RULES.md
