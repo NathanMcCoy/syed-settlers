@@ -410,6 +410,40 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  // Cards one player loses to a 7 read as one log line: "lost 3 Timber, 1 Grain"
+  test(`${name}: cards lost to a 7 read as one log line`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      const { id, seat, key } = await (await fetch(fastBase + '/api/games', { method: 'POST', body: JSON.stringify({ seats: [{ kind: 'person', name: 'Tester' }, { kind: 'bot' }, { kind: 'bot' }], settings: { 'discard.over': 4 } }) })).json();
+      const lostSum = e => Object.values(e.lost ?? {}).reduce((a, b) => a + b, 0);
+      let g;
+      for (let i = 0; i < 3000; i++) {
+        g = await (await fetch(`${fastBase}/api/games/${id}?k=${key}`)).json();
+        // Stop once a 2-card discard is done and the game waits on us, so the log can't change under the test
+        const done = g.log.findIndex(e => lostSum(e) >= 2);
+        if ((done >= 0 && done < g.log.length - 1 && g.view.toAct === seat) || g.view.phase === 'over') break;
+        if (g.view.toAct !== seat) { await new Promise(r => setTimeout(r, 2)); continue; }
+        const legal = g.view.legal;
+        await fetch(`${fastBase}/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k: key, move: legal.find(m => m === 'roll') ?? legal.find(m => m === 'end') ?? legal[0] }) });
+      }
+      const merged = g.log.find(e => lostSum(e) >= 2);
+      assert.ok(merged, 'someone lost 2 or more cards to one 7');
+      await page.goto(`${fastBase}/?g=${id}#k=${key}`);
+      await page.waitForSelector('#board svg');
+      await page.click('[data-tab="log"]');
+      const lines = await page.locator('#log li').allTextContents();
+      // The merged entry's line: counts and names, e.g. "Coral lost 2 Timber, 1 Grain", adding up to what was lost
+      const line = lines[merged.n - g.log[0].n];
+      const counts = [...line.matchAll(/(\d+) [A-Z][a-z]+/g)].map(m => Number(m[1]));
+      assert.match(line, /lost \d+ [A-Z][a-z]+(, \d+ [A-Z][a-z]+)*$/, line);
+      assert.equal(counts.reduce((a, b) => a + b, 0), lostSum(merged), line);
+      assert.ok(!lines.some((l, k) => k && /lost a /.test(l) && l.split(' lost ')[0] === lines[k - 1].split(' lost ')[0]), 'no per-card lines in a row');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   // Bug report 13: a win was one line in the turn bar. The end now pops up over the page, once per game.
   test(`${name}: the end of the game pops up with the winner and standings, once`, async () => {
     const { browser, page, errors } = await open(type);

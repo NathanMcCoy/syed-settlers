@@ -1687,7 +1687,13 @@ function describe(entry) {
     case 'forcetrade': return `${who} forced a trade`;
     case 'squallhome': return `${who} sent the squall to the Dunes`;
     case 'roll': return `${who} rolled ${entry.roll}`;
-    case 'discard': return `${who} lost a ${CARD_NAMES[a]}`;
+    case 'discard': {
+      // Cards lost in a row are one entry (server/games.mjs): "lost a Timber", "lost 3 Timber, 1 Grain"
+      const lost = entry.lost ?? { [a]: 1 };
+      const kinds = Object.keys(lost).map(Number).sort((x, y) => x - y);
+      if (kinds.length === 1 && lost[kinds[0]] === 1) return `${who} lost a ${CARD_NAMES[kinds[0]]}`;
+      return `${who} lost ${kinds.map(k => `${lost[k]} ${CARD_NAMES[k]}`).join(', ')}`;
+    }
     case 'squall': return `${who} moved the squall`;
     case 'steal': return `${who} stole a card from ${Number(a) === snap.view.you ? 'you' : nameOf(Number(a))}`;
     case 'trade': return `${who} traded ${CARD_NAMES[a]} for ${CARD_NAMES[b]}`;

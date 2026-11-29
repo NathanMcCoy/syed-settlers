@@ -109,8 +109,17 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
   function record(game, seat, move, before) {
     const v = engine.view(game.engineId, null);
     const got = before === 'marketDay' ? v.lastTake.reduce((a, b) => a + b, 0) : undefined;
-    // n: the move's number since the game began, so the page numbers the log truly once older moves drop off
-    game.log.push({ n: ++game.moves, seat, move, roll: move === 'roll' ? v.lastRoll : undefined, got });
+    // A discard is one move per card: cards one player loses in a row are one log line, `lost` counting each
+    // kind ({ card index: count }), so a 7 that costs 4 cards reads "lost 3 Timber, 1 Grain"
+    const lostCard = move.startsWith('discard ') ? Number(move.slice(8)) : null;
+    const last = game.log.at(-1);
+    if (lostCard !== null && last?.lost && last.seat === seat) {
+      last.lost[lostCard] = (last.lost[lostCard] ?? 0) + 1;
+      game.touched = now();
+      return;
+    }
+    // n: the entry's number since the game began, so the page numbers the log truly once older ones drop off
+    game.log.push({ n: ++game.moves, seat, move, roll: move === 'roll' ? v.lastRoll : undefined, got, lost: lostCard !== null ? { [lostCard]: 1 } : undefined });
     if (game.log.length > LIMITS.log) game.log.shift();
     game.touched = now();
   }
