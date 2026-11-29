@@ -1,7 +1,7 @@
 # Syed Settlers
 
 Build on a hex island, trade, and race to 10 Renown, against friends and bots in any mix.
-The rules are in [RULES.md](RULES.md). Live at https://settlers.pacificfish.ca.
+Live at https://settlers.pacificfish.ca.
 
 **Status:** playable against bots and friends (links, no accounts), plain and functional. Games are
 kept in the server's memory, so a restart ends them. There's no sailing: it was removed on Nov 15
