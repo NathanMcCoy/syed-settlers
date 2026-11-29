@@ -179,6 +179,25 @@ body.in-game h1 { font-size: 1.2rem; margin: 8px 0 6px; }
 .dice .total { font-weight: 700; font-size: 1.2rem; min-width: 1.5em; }
 .dice .round { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
 .board-wrap { position: relative; }
+/* The end of the game (bug report 13) */
+.game-over { border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--text); padding: 22px 28px; width: min(420px, calc(100vw - 48px)); box-sizing: border-box; text-align: center; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45); }
+.game-over[open] { animation: over-in 0.35s cubic-bezier(0.3, 1.4, 0.5, 1); }
+.game-over::backdrop { background: rgba(10, 12, 15, 0.6); }
+.game-over .trophy { font-size: 64px; line-height: 1; animation: trophy 1.2s ease-in-out 0.3s 2; }
+.game-over h2 { margin: 8px 0 4px; font-size: 2rem; }
+.game-over h2.p0 { color: var(--p0); } .game-over h2.p1 { color: var(--p1); } .game-over h2.p2 { color: var(--p2); }
+.game-over h2.p3 { color: var(--p3); } .game-over h2.p4 { color: var(--p4); } .game-over h2.p5 { color: var(--p5); }
+.game-over-text { margin: 0 0 14px; color: var(--muted); }
+.standings { list-style: none; margin: 0 0 18px; padding: 0; text-align: left; }
+.standings li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-radius: 8px; }
+.standings li.top { background: rgba(255, 212, 0, 0.18); outline: 2px solid #ffd400; }
+.standings .renown { margin-left: auto; font-weight: 700; }
+.game-over-buttons { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+a.button { display: inline-block; padding: 6px 12px; border-radius: 6px; text-decoration: none; border: 1px solid transparent; }
+a.button.primary { background: var(--sea); color: #fff; font-weight: 600; }
+@keyframes over-in { from { opacity: 0; transform: scale(0.8); } }
+@keyframes trophy { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-12deg) scale(1.1); } 75% { transform: rotate(12deg) scale(1.1); } }
+@media (prefers-reduced-motion: reduce) { .game-over[open], .game-over .trophy { animation: none; } }
 /* A new roll, big over the board for a moment (bug report 10); never takes a click */
 .roll-show { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); z-index: 5; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 28px 14px; border-radius: 18px; background: rgba(20, 24, 29, 0.82); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45); color: #fff; animation: roll-in 0.25s ease-out; }
 .roll-show[hidden] { display: none; }

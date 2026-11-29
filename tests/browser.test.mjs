@@ -413,6 +413,61 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  // Bug report 13: a win was one line in the turn bar. The end now pops up over the page, once per game.
+  test(`${name}: the end of the game pops up with the winner and standings, once`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      const { id, seat, key } = await (await fetch(fastBase + '/api/games', { method: 'POST', body: JSON.stringify({ seats: [{ kind: 'person', name: 'Tester' }, { kind: 'bot' }], settings: { rounds: 1 } }) })).json();
+      const game = () => fetch(`${fastBase}/api/games/${id}?k=${key}`).then(r => r.json());
+      const play = async () => {
+        const g = await game();
+        if (g.view.phase === 'over' || g.view.toAct !== seat) return g;
+        const legal = g.view.legal;
+        const move = legal.find(m => m === 'roll') ?? legal.find(m => m === 'end') ?? legal[0];
+        await fetch(`${fastBase}/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k: key, move }) });
+        return null;
+      };
+      // Open the page while the game is still on, then finish it: the popup arrives with the live update
+      await page.goto(`${fastBase}/?g=${id}#k=${key}`);
+      await page.waitForSelector('#board svg');
+      assert.equal(await page.locator('#game-over').evaluate(d => d.open), false, 'nothing while the game is on');
+      let g = null;
+      for (let i = 0; i < 400; i++) {
+        g = await play();
+        if (g?.view.phase === 'over') break;
+        await new Promise(r => setTimeout(r, 5));
+      }
+      assert.equal(g?.view.phase, 'over', 'the one round finished');
+      await page.waitForFunction(() => document.querySelector('#game-over').open);
+      const shown = await page.evaluate(() => ({
+        title: document.querySelector('#game-over-title').textContent,
+        text: document.querySelector('#game-over-text').textContent,
+        rows: [...document.querySelectorAll('#game-over-standings li')].map(li => ({ name: li.querySelector('strong').textContent, renown: parseInt(li.querySelector('.renown').textContent, 10), top: li.classList.contains('top') })),
+        focused: document.activeElement?.id,
+      }));
+      const v = g.view;
+      const want = v.winner === null ? 'It’s a draw!' : v.winner === seat ? 'You win!' : `${g.seats[v.winner].name} wins!`;
+      assert.equal(shown.title, want);
+      assert.match(shown.text, /rounds are up/);
+      assert.equal(shown.rows.length, 2);
+      assert.ok(shown.rows[0].renown >= shown.rows[1].renown, 'highest Renown first');
+      assert.ok(shown.rows.some(r => r.name === 'Tester (you)'));
+      if (v.winner !== null) assert.ok(shown.rows[0].top, 'the winner is marked');
+      assert.equal(shown.focused, 'game-over-close', 'focus on Look at the board');
+      assert.equal(await page.getAttribute('#game-over a', 'href'), '/');
+      // Closed, it stays closed: a reload of the finished game doesn't bring it back
+      await page.click('#game-over-close');
+      assert.equal(await page.locator('#game-over').evaluate(d => d.open), false);
+      await page.reload();
+      await page.waitForSelector('#board svg');
+      await page.waitForFunction(() => document.body.dataset.phase === 'over');
+      assert.equal(await page.locator('#game-over').evaluate(d => d.open), false, 'once per game');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: the Build shop lights only what you pick, and an offer to a bot gets an answer`, async () => {
     const { browser, page, errors } = await open(type);
     try {

@@ -199,6 +199,17 @@
           </div>
         </aside>
       </div>
+      <!-- The end of the game, announced (bug report 13); once per game in this browser -->
+      <dialog id="game-over" class="game-over" aria-labelledby="game-over-title">
+        <div id="game-over-trophy" class="trophy" aria-hidden="true">🏆</div>
+        <h2 id="game-over-title"></h2>
+        <p id="game-over-text" class="game-over-text"></p>
+        <ol id="game-over-standings" class="standings" aria-label="Final standings"></ol>
+        <div class="game-over-buttons">
+          <button type="button" id="game-over-close">Look at the board</button>
+          <a class="button primary" href="/">New game</a>
+        </div>
+      </dialog>
     </section>
   </main>
 </body>

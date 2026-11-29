@@ -218,6 +218,8 @@ async function game(gameId) {
     if (e.key === 'Escape' && mode) { mode = null; moveFrom = null; render(snap); }
   });
   for (const t of document.querySelectorAll('[role="tab"]')) t.addEventListener('click', () => showTab(t.dataset.tab));
+  // The end-of-game popup: closed by its button or Escape (shown once per game, see showGameOver)
+  $('game-over-close').addEventListener('click', () => $('game-over').close());
   // A game you just started with friends opens on its invite links, once
   if (!$('tab-invite').hidden && !store.get(`settlers.shown.${id}`)) {
     store.set(`settlers.shown.${id}`, '1');
@@ -335,6 +337,7 @@ function render(data) {
   drawCity(v);
   drawCoins(v);
   drawLog();
+  showGameOver(v);
   $('trade-empty').hidden = !$('offer-box').hidden || !$('trade-box').hidden || !$('deal-box').hidden || !$('coin-box').hidden;
   document.body.dataset.phase = v.phase;
   document.body.dataset.myTurn = String(v.toAct === v.you && v.phase !== 'over');
@@ -1754,6 +1757,35 @@ function describe(entry) {
     case 'giveboot': return `${who} gave ${Number(a) === snap.view.you ? 'you' : nameOf(Number(a))} the old boot`;
     default: return `${who}: ${entry.move}`;
   }
+}
+
+// The end of the game, announced over the page (bug report 13: a line in the turn bar went unnoticed). Shown
+// when the game ends, or when a finished game is opened, once per game in this browser.
+function showGameOver(v) {
+  const box = $('game-over');
+  if (v.phase !== 'over' || box.open || store.get(`settlers.over.${id}`)) return;
+  const won = v.winner;
+  $('game-over-title').textContent = won === null ? 'It’s a draw!' : won === v.you ? 'You win!' : `${nameOf(won)} wins!`;
+  $('game-over-title').className = won === null ? '' : `p${won}`;
+  $('game-over-trophy').hidden = won === null;
+  $('game-over-text').textContent = status(v);
+  // Final standings: Renown, highest first (ties in seat order), with each one's titles
+  const order = v.players.map((p, s) => s).sort((a, b) => v.players[b].renown - v.players[a].renown || a - b);
+  $('game-over-standings').replaceChildren(...order.map(s => {
+    const li = document.createElement('li');
+    li.className = s === won ? 'top' : '';
+    const dot = Object.assign(document.createElement('span'), { className: `dot p${s}` });
+    const name = Object.assign(document.createElement('strong'), { textContent: `${nameOf(s)}${s === v.you ? ' (you)' : ''}` });
+    const renown = Object.assign(document.createElement('span'), { className: 'renown', textContent: `${v.players[s].renown} Renown` });
+    li.append(dot, name, renown);
+    for (const t of v.titles ?? []) {
+      if (t.holder === s) li.append(Object.assign(document.createElement('span'), { className: 'title-badge', textContent: TITLE_NAMES[t.name] ?? t.name }));
+    }
+    return li;
+  }));
+  store.set(`settlers.over.${id}`, '1');   // announced: a reload of the finished game doesn't repeat it
+  box.showModal();
+  $('game-over-close').focus();
 }
 
 // The log, oldest at the top and newest at the bottom, numbered from the game's start (bug report 12). It
