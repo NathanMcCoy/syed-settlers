@@ -67,6 +67,7 @@ function body(req) {
 //   GET  /api/games/ID?k=KEY        the board and the game as that seat sees it (no key: watching)
 //   POST /api/games/ID/move         {k, move}: a move as text
 //   GET  /api/games/ID/live?k=KEY   live updates (Server-Sent Events)
+//   POST /api/games/ID/pace         {k, delay?, paused?, step?}: a bots-only game's pace (its host's key)
 async function api(req, res, path, games) {
   const parts = path.split('/').filter(Boolean);   // ['api', 'games', ID, 'move']
   const key = new URLSearchParams(req.url.split('?')[1] || '').get('k');
@@ -81,6 +82,11 @@ async function api(req, res, path, games) {
       return json(res, 200, { ok: true });
     }
     if (parts[3] === 'live' && req.method === 'GET') return games.listen(id, key, res);
+    if (parts[3] === 'pace' && req.method === 'POST') {
+      const { k, delay, paused, step } = await body(req);
+      games.pace(id, k, { delay, paused, step });
+      return json(res, 200, { ok: true });
+    }
     return json(res, 405, { error: 'method not allowed' });
   } catch (e) {
     return json(res, e.status || 400, { error: e.message });

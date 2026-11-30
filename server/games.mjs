@@ -19,7 +19,11 @@ const newKey = () => randomBytes(18).toString('base64url');
 const ID_CHARS = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const newId = () => Array.from(randomBytes(12), b => ID_CHARS[b % ID_CHARS.length]).join('');
 
-export const BOT_NAMES = ['Coral', 'Kelp', 'Pebble', 'Driftwood', 'Heron', 'Lagoon'];
+// A bots-only game's pace: milliseconds between bot moves (every move sends each watcher an update of
+// ~15 KB, so not much faster than 10 a second)
+export const PACE = { min: 100, max: 10_000 };
+
+export const BOT_NAMES =['Coral', 'Kelp', 'Pebble', 'Driftwood', 'Heron', 'Lagoon'];
 
 export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_000 : 0, now = () => Date.now() } = {}) {
   const games = new Map();
@@ -29,11 +33,13 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     return text || fallback;
   }
 
-  // seats: [{ kind: 'person' | 'bot', name? }], the first being whoever creates the game.
+  // seats: [{ kind: 'person' | 'bot', name? }], the first being whoever creates the game, or every
+  // seat a bot (bots only: whoever creates it watches, and holds the host key that sets the pace).
   // Returns the game's id, the creator's seat and key, and keys for the other people's seats.
   function create({ seats, settings = {} }) {
     if (!Array.isArray(seats) || seats.length < 2 || seats.length > 6) throw new Error('a game has 2 to 6 seats');
-    if (seats[0]?.kind !== 'person') throw new Error('the first seat is you');
+    const botsOnly = seats.every(s => s?.kind === 'bot');
+    if (seats[0]?.kind !== 'person' && !botsOnly) throw new Error('the first seat is you (or every seat is a bot)');
     if (!seats.every(s => s?.kind === 'person' || s?.kind === 'bot')) throw new Error('each seat is a person or a bot');
     if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) throw new Error('settings must be an object');
     prune();
@@ -54,6 +60,12 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
       return { kind: 'person', name: cleanName(s.name, i === 0 ? 'Host' : `Friend ${i}`), key: hash(key), from: i };
     });
     const game = { id, engineId, seats: table, log: [], moves: 0, listeners: new Set(), timer: null, touched: now(), created: now() };
+    if (botsOnly) {
+      const host = newKey();
+      Object.assign(game, { botsOnly: true, host: hash(host), delay: botDelay, paused: false });
+      games.set(id, game);
+      return { id, seat: null, key: host, invites: [] };   // the bots start once someone watches (schedule)
+    }
     games.set(id, game);
     schedule(game);
     const mine = keys.find(k => k.from === 0);
@@ -83,15 +95,37 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     return game.seats.map(s => ({ kind: s.kind, name: s.name, online: s.kind === 'bot' || [...game.listeners].some(l => l.seat === game.seats.indexOf(s)) }));
   }
 
-  // Everything a page needs about a game, from one seat's point of view
+  // Everything a page needs about a game, from one seat's point of view (a bots-only game: its pace too)
   function snapshot(game, seat) {
-    return { id: game.id, seats: seatsPublic(game), view: engine.view(game.engineId, seat), log: game.log };
+    const pace = game.botsOnly ? { delay: game.delay, paused: game.paused } : undefined;
+    return { id: game.id, seats: seatsPublic(game), view: engine.view(game.engineId, seat), log: game.log, pace };
   }
+
+  const isHost = (game, key) => !!(game.host && key && hash(String(key)) === game.host);
 
   function open(id, key) {
     const game = get(id);
     const seat = seatOf(game, key);
-    return { ...snapshot(game, seat), board: engine.board(game.engineId) };
+    return { ...snapshot(game, seat), board: engine.board(game.engineId), host: isHost(game, key) };
+  }
+
+  // A bots-only game's pace, set by its host: delay (ms between bot moves), paused, or step (one
+  // move now, while paused)
+  function pace(id, key, { delay, paused, step } = {}) {
+    const game = get(id);
+    if (!isHost(game, key)) throw Object.assign(new Error('only whoever started this bots-only game can change its pace'), { status: 403 });
+    if (delay !== undefined) {
+      if (typeof delay !== 'number' || !Number.isFinite(delay)) throw new Error('delay is a number of milliseconds');
+      game.delay = Math.round(Math.min(PACE.max, Math.max(PACE.min, delay)));
+    }
+    if (paused !== undefined) game.paused = !!paused;
+    // Whatever was waiting goes: a new speed takes effect at once, and a pause stops the next move
+    clearTimeout(game.timer);
+    game.timer = null;
+    game.touched = now();
+    const next = step ? nextBot(game) : null;
+    if (next) botMove(game, next.answering);
+    else changed(game);   // every page shows the new pace; schedule picks up from here
   }
 
   function act(id, key, move) {
@@ -130,14 +164,34 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     schedule(game);
   }
 
-  // Bots' next step, after a pause: first answers to an open offer made to bots (one per pause, so
-  // people see them come in), then the move of a bot whose turn it is
+  // What a bot does next, if anything: first answers to an open offer made to bots (one at a time, so
+  // people see them come in), then the move of a bot whose turn it is. null: nothing for a bot to do.
+  function nextBot(game) {
+    const v = engine.view(game.engineId, null);
+    if (v.phase === 'over') return null;
+    const answering = v.offer ? v.offer.to.find(s => game.seats[s].kind === 'bot' && v.offer.answers[s] === null) : undefined;
+    if (answering === undefined && game.seats[v.toAct].kind !== 'bot') return null;
+    return { v, answering };
+  }
+
+  function botMove(game, answering) {
+    if (answering !== undefined) {
+      const move = engine.botAnswer(game.engineId, answering);
+      if (move) record(game, answering, move);
+    } else {
+      const { toAct: seat, phase } = engine.view(game.engineId, null);
+      record(game, seat, engine.bot(game.engineId), phase);
+    }
+    changed(game);
+  }
+
+  // Bots' next step, after a pause. A bots-only game runs only while someone watches, and not while paused.
   function schedule(game) {
     if (game.timer) return;
-    const v = engine.view(game.engineId, null);
-    if (v.phase === 'over') return;
-    const answering = v.offer ? v.offer.to.find(s => game.seats[s].kind === 'bot' && v.offer.answers[s] === null) : undefined;
-    if (answering === undefined && game.seats[v.toAct].kind !== 'bot') return;
+    if (game.botsOnly && (game.paused || game.listeners.size === 0)) return;
+    const next = nextBot(game);
+    if (!next) return;
+    const { v, answering } = next;
     // A bot's own offer: give the people it's made to time to answer (up to 20 s) before it moves on
     if (answering === undefined && v.offer && game.seats[v.offer.by].kind === 'bot') {
       const waiting = v.offer.to.some(s => game.seats[s].kind === 'person' && v.offer.answers[s] === null);
@@ -152,15 +206,8 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     game.timer = setTimeout(() => {
       game.timer = null;
       if (!games.has(game.id)) return;
-      if (answering !== undefined) {
-        const move = engine.botAnswer(game.engineId, answering);
-        if (move) record(game, answering, move);
-      } else {
-        const { toAct: seat, phase } = engine.view(game.engineId, null);
-        record(game, seat, engine.bot(game.engineId), phase);
-      }
-      changed(game);
-    }, botDelay);
+      botMove(game, answering);
+    }, game.delay ?? botDelay);
   }
 
   // Live updates: Server-Sent Events. Each listener gets its own seat's view.
@@ -171,6 +218,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
     send(listener, snapshot(game, listener.seat));
     for (const l of game.listeners) if (l !== listener) send(l, snapshot(game, l.seat));   // "online" changed
+    schedule(game);   // a bots-only game (re)starts when someone watches
     const ping = setInterval(() => res.write(': keep-alive\n\n'), 25_000);
     res.on('close', () => {
       clearInterval(ping);
@@ -207,5 +255,5 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     }
   }
 
-  return { create, open, act, listen, stop, count: () => games.size, _games: games };
+  return { create, open, act, pace, listen, stop, count: () => games.size, _games: games };
 }

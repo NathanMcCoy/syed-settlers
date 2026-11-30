@@ -172,6 +172,11 @@ body.in-game h1 { font-size: 1.2rem; margin: 8px 0 6px; }
 .turnbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .turnbar .status { margin: 0; flex: 1 1 260px; }
 .turnbar .choices { margin: 0; }
+/* A bots-only game's pace, under the turn bar */
+.pace { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 8px; padding: 6px 12px; border: 1px dashed var(--line); border-radius: 8px; }
+.pace-text { flex: 1 1 180px; color: var(--muted); }
+.pace-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.pace-controls > button { min-width: 4.5em; }
 .dice { display: flex; align-items: center; gap: 6px; }
 .die { width: 30px; height: 30px; border-radius: 6px; background: #fffaf0; border: 1px solid #b9b2a3; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); padding: 4px; box-sizing: border-box; }
 .die span { display: block; }

@@ -411,6 +411,45 @@ for (const [name, type] of Object.entries(BROWSERS)) {
   });
 
   // Cards one player loses to a 7 read as one log line: "lost 3 Timber, 1 Grain"
+  // Bug report 17: the roll's text over the board faded after 4 s; it now stays until the turn ends
+  test(`${name}: what was rolled stays over the board until the roller ends the turn`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      // A friend who never moves (so no other roll replaces the text), and both setups played through the API
+      const { id, seat, key, invites } = await (await fetch(fastBase + '/api/games', { method: 'POST', body: JSON.stringify({ seats: [{ kind: 'person', name: 'Tester' }, { kind: 'person', name: 'Friend' }] }) })).json();
+      const keys = { [seat]: key, [invites[0].seat]: invites[0].key };
+      const view = async k => (await (await fetch(`${fastBase}/api/games/${id}?k=${k}`)).json()).view;
+      const move = (k, m) => fetch(`${fastBase}/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k, move: m }) });
+      for (let i = 0; i < 40; i++) {
+        const w = await view('');
+        if (!w.phase.startsWith('setup')) break;
+        await move(keys[w.toAct], (await view(keys[w.toAct])).legal[0]);
+      }
+      // The friend's first turn, if theirs: roll and end, before the page opens
+      for (let i = 0; i < 20 && (await view('')).toAct !== seat; i++) {
+        const f = await view(invites[0].key);
+        await move(invites[0].key, f.legal.find(m => m === 'roll') ?? f.legal.find(m => m === 'end') ?? f.legal[0]);
+      }
+      assert.equal((await view(key)).phase, 'preRoll', 'our turn, before the roll');
+      await page.goto(`${fastBase}/?g=${id}#k=${key}`);
+      await page.waitForSelector('#board svg');
+      await page.locator('#choices button', { hasText: 'Roll' }).click();
+      await page.waitForFunction(() => /^You rolled \d+/.test(document.querySelector('#toast').textContent) && !document.querySelector('#toast').hidden);
+      await page.waitForTimeout(4500);
+      assert.ok(await page.locator('#toast').isVisible(), 'still there after 4 s');
+      assert.match(await page.textContent('#toast'), /^You rolled \d+/);
+      // Whatever the roll asks (a 7: the squall, maybe a steal), then End turn; the text stays until then
+      for (let i = 0; i < 10 && !(await view(key)).legal.includes('end'); i++) await move(key, (await view(key)).legal[0]);
+      await page.locator('#choices button', { hasText: 'End turn' }).waitFor();
+      assert.ok(await page.locator('#toast').isVisible(), 'still there before End turn');
+      await page.locator('#choices button', { hasText: 'End turn' }).click();
+      await page.locator('#toast').waitFor({ state: 'hidden' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: cards lost to a 7 read as one log line`, async () => {
     const { browser, page, errors } = await open(type);
     try {
@@ -695,6 +734,52 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       await host.click('#offer-buttons button:has-text("Take Matt\'s counter")');
       await host.waitForSelector('#offer-box[hidden]', { state: 'attached' });
       await friend.waitForFunction(() => document.querySelector('#log').textContent.includes('took your counter-offer'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test(`${name}: bots only: watch them play, pause, step and change the speed; others with the link just watch`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      await page.goto(base + '/');
+      await page.check('input[name="botsOnly"]');
+      assert.ok(await page.locator('#name-row').isHidden(), 'no name to give');
+      assert.equal(await page.locator('#seat-rows button[data-kind="person"]:visible').count(), 0, 'no Friend seats');
+      await page.click('button[type="submit"]');
+      await page.waitForSelector('#board svg');
+      await page.locator('#pace-controls').waitFor();
+      const log = () => page.evaluate(() => document.querySelector('#log').textContent);
+      // The bots play by themselves
+      const first = await log();
+      await page.waitForFunction(b => document.querySelector('#log').textContent !== b, first);
+      assert.equal(await page.locator('#shop').textContent().then(t => t.includes('watching')), true, 'the page knows you have no seat');
+
+      // Pause: the log stops; Step: one move at a time
+      await page.click('#pace-pause');
+      await page.waitForFunction(() => document.querySelector('#pace-text').textContent === 'Bots only: paused.');
+      assert.equal(await page.textContent('#pace-pause'), 'Play');
+      await page.waitForTimeout(200);
+      const still = await log();
+      await page.waitForTimeout(300);
+      assert.equal(await log(), still, 'paused: no moves');
+      await page.click('#pace-step');
+      await page.waitForFunction(b => document.querySelector('#log').textContent !== b, still);
+
+      // A speed, then Play
+      await page.click('#pace-speeds button:text-is("¼×")');
+      await page.click('#pace-pause');
+      await page.waitForFunction(() => document.querySelector('#pace-text').textContent === 'Bots only, at ¼× speed.');
+      assert.equal(await page.getAttribute('#pace-speeds button:text-is("¼×")', 'aria-pressed'), 'true');
+      assert.equal(await page.textContent('#pace-pause'), 'Pause');
+
+      // Someone else with the link sees the speed, without the buttons
+      const other = await browser.newPage();
+      await other.goto(page.url());
+      await other.waitForSelector('#board svg');
+      await other.waitForFunction(() => document.querySelector('#pace-text').textContent === 'Bots only, at ¼× speed.');
+      assert.ok(await other.locator('#pace-controls').isHidden(), 'only the host gets the buttons');
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();

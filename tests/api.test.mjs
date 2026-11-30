@@ -62,7 +62,7 @@ test('friends get their own keys; watchers see no hand', async () => {
 
 test('bad requests are refused clearly', async () => {
   for (const [data, why] of [
-    [{ seats: [{ kind: 'bot' }, { kind: 'bot' }] }, /first seat is you/],
+    [{ seats: [{ kind: 'bot' }, { kind: 'person' }] }, /first seat is you/],
     [{ seats: [{ kind: 'person' }] }, /2 to 6 seats/],
     [{ seats: [{ kind: 'person' }, { kind: 'dragon' }] }, /person or a bot/],
     [{ seats: [{ kind: 'person' }, { kind: 'bot' }], settings: { win: 50 } }, /win must be between/],
@@ -317,6 +317,66 @@ test('an open offer to a bot trades as soon as it accepts', async () => {
     }
   }
   assert.ok(accepted >= 0);
+});
+
+test('bots only: the host watches and sets the pace; bots play only while someone watches', async () => {
+  const quiet = ms => new Promise(r => setTimeout(r, ms));
+  const res = await post('/api/games', { seats: [{ kind: 'bot' }, { kind: 'bot' }, { kind: 'bot' }] });
+  assert.equal(res.status, 201);
+  const { id, seat, key, invites } = await res.json();
+  assert.equal(seat, null);
+  assert.deepEqual(invites, []);
+  const logLength = async () => (await getJson(`/api/games/${id}`)).log.length;
+
+  // Nobody watching yet: no moves
+  await quiet(150);
+  assert.equal(await logLength(), 0, 'no moves before anyone watches');
+  const host = await getJson(`/api/games/${id}?k=${key}`);
+  assert.equal(host.host, true);
+  assert.equal(host.view.you, null, 'the host has no seat');
+  assert.ok(host.seats.every(s => s.kind === 'bot'));
+  assert.deepEqual(host.pace, { delay: 0, paused: false });
+  assert.equal((await getJson(`/api/games/${id}`)).host, false);
+
+  // Only the host sets the pace
+  assert.equal((await post(`/api/games/${id}/pace`, { paused: true })).status, 403);
+  assert.equal((await post(`/api/games/${id}/pace`, { k: 'nope', paused: true })).status, 403);
+  const mixed = await (await post('/api/games', { seats: [{ kind: 'person' }, { kind: 'bot' }] })).json();
+  assert.equal((await post(`/api/games/${mixed.id}/pace`, { k: mixed.key, paused: true })).status, 403, 'a game with people has no pace to set');
+  assert.equal((await getJson(`/api/games/${mixed.id}?k=${mixed.key}`)).pace, undefined);
+  assert.equal((await post(`/api/games/${id}/pace`, { k: key, delay: 'fast' })).status, 400);
+
+  // Paused, then watched: still nothing until a step, which is one move
+  assert.equal((await post(`/api/games/${id}/pace`, { k: key, paused: true })).status, 200);
+  const controller = new AbortController();
+  // Keep reading the stream: an unread response can be garbage-collected, which closes it (and the bots
+  // rightly stop: this failed 1 run in 10 before)
+  const live = await fetch(`${base}/api/games/${id}/live`, { signal: controller.signal });
+  const reading = (async () => { for await (const _ of live.body); })().catch(() => {});
+  await quiet(150);
+  assert.equal(await logLength(), 0, 'paused: no moves while watched');
+  await post(`/api/games/${id}/pace`, { k: key, step: true });
+  assert.equal(await logLength(), 1, 'a step is one move');
+  await post(`/api/games/${id}/pace`, { k: key, step: true });
+  assert.equal(await logLength(), 2);
+
+  // Playing again, at a delay below the least allowed: clamped to 100 ms, and moves come at that pace
+  await post(`/api/games/${id}/pace`, { k: key, delay: 5, paused: false });
+  const playing = await getJson(`/api/games/${id}`);
+  assert.deepEqual(playing.pace, { delay: 100, paused: false });
+  await until(async () => (await logLength()) >= 5, 3000);
+  const t0 = Date.now(), n0 = await logLength();
+  await quiet(500);
+  const rate = ((await logLength()) - n0) / ((Date.now() - t0) / 1000);
+  assert.ok(rate <= 12, `about 10 moves a second at most (${rate.toFixed(1)})`);
+
+  // Nobody watching: the bots stop (at most the move already waiting)
+  controller.abort();
+  await reading;
+  await quiet(250);
+  const n1 = await logLength();
+  await quiet(400);
+  assert.equal(await logLength(), n1, 'no moves once nobody watches');
 });
 
 test('a whole game of bots through the server finishes', async () => {

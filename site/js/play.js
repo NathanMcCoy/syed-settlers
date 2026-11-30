@@ -93,6 +93,7 @@ function home() {
   // with a built-in stylesheet that the site's security policy blocks)
   const rows = $('seat-rows');
   const kinds = [];
+  const choosers = [];
   // Up to 5 other seats (6 players); the 5th and 6th start as Nobody
   for (let i = 1; i <= 5; i++) {
     const row = document.createElement('div');
@@ -123,18 +124,32 @@ function home() {
       group.append(b);
     }
     choose(kinds[i]);
+    choosers[i] = choose;
     row.append(label, group, name);
     rows.append(row);
   }
   const saved = store.get('settlers.name');
   if (saved) $('new-game').elements.name.value = saved;
 
+  // Bots only: no name, every seat a bot (yours too), so a Friend seat becomes a Bot and Friend goes
+  const botsOnly = $('new-game').elements.botsOnly;
+  const syncBotsOnly = () => {
+    const on = botsOnly.checked;
+    $('name-row').hidden = on;
+    document.querySelector('.bots-only-note').hidden = !on;
+    $('seats-legend').textContent = on ? 'The other bots (your seat is a bot too)' : 'Other seats';
+    for (const b of rows.querySelectorAll('button[data-kind="person"]')) b.hidden = on;
+    if (on) for (let i = 1; i <= 5; i++) if (kinds[i] === 'person') choosers[i]('bot');
+  };
+  botsOnly.addEventListener('change', syncBotsOnly);
+  syncBotsOnly();
+
   $('new-game').addEventListener('submit', async e => {
     e.preventDefault();
     const f = e.target.elements;
     const name = f.name.value.trim();
-    store.set('settlers.name', name);
-    const seats = [{ kind: 'person', name }];
+    if (!f.botsOnly.checked) store.set('settlers.name', name);
+    const seats = [f.botsOnly.checked ? { kind: 'bot' } : { kind: 'person', name }];
     for (let i = 1; i <= 5; i++) {
       const kind = kinds[i];
       if (kind) seats.push({ kind, name: kind === 'person' ? f[`name${i}`].value.trim() : undefined });
@@ -195,6 +210,8 @@ async function game(gameId) {
     return;
   }
   board = data.board;
+  isHost = !!data.host;
+  setupPace();
   drawBoard();
   showInvites();
   render(data);
@@ -226,6 +243,58 @@ async function game(gameId) {
     showTab('invite', false);
   } else {
     showTab(store.get('settlers.tab') || 'build', false);
+  }
+}
+
+// ---------- A bots-only game's pace ----------
+
+// Milliseconds between bot moves for each speed (1× is the server's usual 0.7 s; the server allows 100 ms at least)
+const SPEEDS = [['¼×', 2800], ['½×', 1400], ['1×', 700], ['2×', 350], ['4×', 175], ['Max', 100]];
+let isHost = false;
+
+async function setPace(change) {
+  $('move-error').textContent = '';
+  try {
+    const res = await fetch(`/api/games/${id}/pace`, { method: 'POST', body: JSON.stringify({ k: key, ...change }) });
+    if (!res.ok) throw new Error((await res.json()).error);
+  } catch (err) {
+    $('move-error').textContent = err.message;
+  }
+}
+
+function setupPace() {
+  $('pace-controls').hidden = !isHost;
+  if (!isHost) return;
+  $('pace-speeds').replaceChildren(...SPEEDS.map(([text, delay]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.dataset.delay = delay;
+    b.addEventListener('click', () => setPace({ delay }));
+    return b;
+  }));
+  $('pace-pause').addEventListener('click', () => setPace({ paused: !snap.pace.paused }));
+  $('pace-step').addEventListener('click', () => setPace({ step: true }));
+}
+
+// The speed nearest the game's delay (another page of the host's may have set it)
+const speedOf = delay => SPEEDS.reduce((best, s) => (Math.abs(s[1] - delay) < Math.abs(best[1] - delay) ? s : best));
+
+function drawPace(data) {
+  $('pace').hidden = !data.pace;
+  if (!data.pace) return;
+  const { delay, paused } = data.pace;
+  const over = data.view.phase === 'over';
+  const [speed] = speedOf(delay);
+  $('pace-text').textContent = over ? 'Bots only: the game is over.'
+    : paused ? 'Bots only: paused.' : `Bots only, at ${speed} speed.`;
+  if (!isHost) return;
+  $('pace-pause').textContent = paused ? 'Play' : 'Pause';
+  $('pace-pause').disabled = over;
+  $('pace-step').disabled = !paused || over;
+  for (const b of $('pace-speeds').children) {
+    b.setAttribute('aria-pressed', String(b.textContent === speed));
+    b.disabled = over;
   }
 }
 
@@ -324,6 +393,7 @@ function render(data) {
   if (offered && !(before?.view.offer && before.view.legal.some(m => m.startsWith('answer ')))) showTab('trade', false);
   $('trade-badge').hidden = !offered;
   drawDice(v);
+  rollNoteDone(v);
   showRoll(v, before);
   showBought(v, before);
   drawChoices(v);
@@ -337,6 +407,7 @@ function render(data) {
   drawCity(v);
   drawCoins(v);
   drawLog();
+  drawPace(data);
   showGameOver(v);
   $('trade-empty').hidden = !$('offer-box').hidden || !$('trade-box').hidden || !$('deal-box').hidden || !$('coin-box').hidden;
   document.body.dataset.phase = v.phase;
@@ -683,7 +754,7 @@ function showRoll(v, before) {
   if (v.short?.length) {
     text += ` The bank ran short of ${v.short.map(r => RESOURCES[r]).join(' and ')}: nobody got ${v.short.length > 1 ? 'those' : 'it'}, unless only one player was owed it (they got what was left).`;
   }
-  toast(text);
+  rollToast(text, last);
 }
 
 // The event die's news: the raiders' step or landing, and who drew progress cards
@@ -705,12 +776,38 @@ function cityRollText(v, was) {
 }
 
 let toastTimer = null;
+// The last roll's text stays over the board until that player ends the turn (bug report 17): { text, n, seat },
+// n being the roll's log number
+let rollNote = null;
+
+// A passing note, for 4 s; then the roll's text again while its turn lasts
 function toast(text) {
   const t = $('toast');
   t.textContent = text;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+  toastTimer = setTimeout(() => {
+    toastTimer = null;
+    if (rollNote) t.textContent = rollNote.text;
+    else t.hidden = true;
+  }, 4000);
+}
+
+function rollToast(text, entry) {
+  rollNote = { text, n: entry.n, seat: entry.seat };
+  clearTimeout(toastTimer);
+  toastTimer = null;
+  const t = $('toast');
+  t.textContent = text;
+  t.hidden = false;
+}
+
+// The roll's turn is over once the roller ends it (or the game ends): its text goes
+function rollNoteDone(v) {
+  if (!rollNote) return;
+  if (v.phase !== 'over' && !snap.log.some(e => e.n > rollNote.n && e.seat === rollNote.seat && e.move === 'end')) return;
+  rollNote = null;
+  if (!toastTimer) $('toast').hidden = true;   // (a passing note still showing goes at its own time)
 }
 
 // Clickable spots for the legal moves that are places on the board
