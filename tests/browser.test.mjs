@@ -701,6 +701,52 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  test(`${name}: bots only: watch them play, pause, step and change the speed; others with the link just watch`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      await page.goto(base + '/');
+      await page.check('input[name="botsOnly"]');
+      assert.ok(await page.locator('#name-row').isHidden(), 'no name to give');
+      assert.equal(await page.locator('#seat-rows button[data-kind="person"]:visible').count(), 0, 'no Friend seats');
+      await page.click('button[type="submit"]');
+      await page.waitForSelector('#board svg');
+      await page.locator('#pace-controls').waitFor();
+      const log = () => page.evaluate(() => document.querySelector('#log').textContent);
+      // The bots play by themselves
+      const first = await log();
+      await page.waitForFunction(b => document.querySelector('#log').textContent !== b, first);
+      assert.equal(await page.locator('#shop').textContent().then(t => t.includes('watching')), true, 'the page knows you have no seat');
+
+      // Pause: the log stops; Step: one move at a time
+      await page.click('#pace-pause');
+      await page.waitForFunction(() => document.querySelector('#pace-text').textContent === 'Bots only: paused.');
+      assert.equal(await page.textContent('#pace-pause'), 'Play');
+      await page.waitForTimeout(200);
+      const still = await log();
+      await page.waitForTimeout(300);
+      assert.equal(await log(), still, 'paused: no moves');
+      await page.click('#pace-step');
+      await page.waitForFunction(b => document.querySelector('#log').textContent !== b, still);
+
+      // A speed, then Play
+      await page.click('#pace-speeds button:text-is("¼×")');
+      await page.click('#pace-pause');
+      await page.waitForFunction(() => document.querySelector('#pace-text').textContent === 'Bots only, at ¼× speed.');
+      assert.equal(await page.getAttribute('#pace-speeds button:text-is("¼×")', 'aria-pressed'), 'true');
+      assert.equal(await page.textContent('#pace-pause'), 'Pause');
+
+      // Someone else with the link sees the speed, without the buttons
+      const other = await browser.newPage();
+      await other.goto(page.url());
+      await other.waitForSelector('#board svg');
+      await other.waitForFunction(() => document.querySelector('#pace-text').textContent === 'Bots only, at ¼× speed.');
+      assert.ok(await other.locator('#pace-controls').isHidden(), 'only the host gets the buttons');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: the hand limit, round limit and project visibility set on the New game screen are the game's`, async () => {
     const { browser, page, errors } = await open(type);
     try {

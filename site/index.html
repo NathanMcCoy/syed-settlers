@@ -19,9 +19,11 @@
     <section id="home" hidden>
       <form id="new-game" class="panel" autocomplete="off">
         <h2>New game</h2>
-        <label>Your name <input name="name" maxlength="20" placeholder="Your name"></label>
+        <label class="open-offer"><input name="botsOnly" type="checkbox"> Just watch: bots only</label>
+        <p class="note bots-only-note" hidden>Every seat is a bot, yours too. You can pause them, step one move at a time, and change their speed while you watch.</p>
+        <label id="name-row">Your name <input name="name" maxlength="20" placeholder="Your name"></label>
         <fieldset>
-          <legend>Other seats</legend>
+          <legend id="seats-legend">Other seats</legend>
           <div id="seat-rows"></div>
         </fieldset>
         <label>Renown to win <input name="win" type="number" min="3" max="20" value="10"></label>
@@ -87,6 +89,15 @@
             <div id="dice" class="dice" aria-label="Last roll"></div>
             <p id="status" class="status" role="status"></p>
             <div id="choices" class="choices"></div>
+          </div>
+          <!-- A bots-only game: its pace. Buttons for whoever started it; others just see the speed. -->
+          <div id="pace" class="pace" hidden>
+            <span id="pace-text" class="pace-text"></span>
+            <div id="pace-controls" class="pace-controls">
+              <button type="button" id="pace-pause">Pause</button>
+              <button type="button" id="pace-step" disabled>Step</button>
+              <div id="pace-speeds" class="pick" role="group" aria-label="Speed"></div>
+            </div>
           </div>
           <p id="move-error" class="error" role="alert"></p>
           <div class="board-wrap">
