@@ -393,6 +393,7 @@ function render(data) {
   if (offered && !(before?.view.offer && before.view.legal.some(m => m.startsWith('answer ')))) showTab('trade', false);
   $('trade-badge').hidden = !offered;
   drawDice(v);
+  rollNoteDone(v);
   showRoll(v, before);
   showBought(v, before);
   drawChoices(v);
@@ -753,7 +754,7 @@ function showRoll(v, before) {
   if (v.short?.length) {
     text += ` The bank ran short of ${v.short.map(r => RESOURCES[r]).join(' and ')}: nobody got ${v.short.length > 1 ? 'those' : 'it'}, unless only one player was owed it (they got what was left).`;
   }
-  toast(text);
+  rollToast(text, last);
 }
 
 // The event die's news: the raiders' step or landing, and who drew progress cards
@@ -775,12 +776,38 @@ function cityRollText(v, was) {
 }
 
 let toastTimer = null;
+// The last roll's text stays over the board until that player ends the turn (bug report 17): { text, n, seat },
+// n being the roll's log number
+let rollNote = null;
+
+// A passing note, for 4 s; then the roll's text again while its turn lasts
 function toast(text) {
   const t = $('toast');
   t.textContent = text;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+  toastTimer = setTimeout(() => {
+    toastTimer = null;
+    if (rollNote) t.textContent = rollNote.text;
+    else t.hidden = true;
+  }, 4000);
+}
+
+function rollToast(text, entry) {
+  rollNote = { text, n: entry.n, seat: entry.seat };
+  clearTimeout(toastTimer);
+  toastTimer = null;
+  const t = $('toast');
+  t.textContent = text;
+  t.hidden = false;
+}
+
+// The roll's turn is over once the roller ends it (or the game ends): its text goes
+function rollNoteDone(v) {
+  if (!rollNote) return;
+  if (v.phase !== 'over' && !snap.log.some(e => e.n > rollNote.n && e.seat === rollNote.seat && e.move === 'end')) return;
+  rollNote = null;
+  if (!toastTimer) $('toast').hidden = true;   // (a passing note still showing goes at its own time)
 }
 
 // Clickable spots for the legal moves that are places on the board
