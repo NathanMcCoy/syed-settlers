@@ -411,6 +411,45 @@ for (const [name, type] of Object.entries(BROWSERS)) {
   });
 
   // Cards one player loses to a 7 read as one log line: "lost 3 Timber, 1 Grain"
+  // Bug report 17: the roll's text over the board faded after 4 s; it now stays until the turn ends
+  test(`${name}: what was rolled stays over the board until the roller ends the turn`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      // A friend who never moves (so no other roll replaces the text), and both setups played through the API
+      const { id, seat, key, invites } = await (await fetch(fastBase + '/api/games', { method: 'POST', body: JSON.stringify({ seats: [{ kind: 'person', name: 'Tester' }, { kind: 'person', name: 'Friend' }] }) })).json();
+      const keys = { [seat]: key, [invites[0].seat]: invites[0].key };
+      const view = async k => (await (await fetch(`${fastBase}/api/games/${id}?k=${k}`)).json()).view;
+      const move = (k, m) => fetch(`${fastBase}/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k, move: m }) });
+      for (let i = 0; i < 40; i++) {
+        const w = await view('');
+        if (!w.phase.startsWith('setup')) break;
+        await move(keys[w.toAct], (await view(keys[w.toAct])).legal[0]);
+      }
+      // The friend's first turn, if theirs: roll and end, before the page opens
+      for (let i = 0; i < 20 && (await view('')).toAct !== seat; i++) {
+        const f = await view(invites[0].key);
+        await move(invites[0].key, f.legal.find(m => m === 'roll') ?? f.legal.find(m => m === 'end') ?? f.legal[0]);
+      }
+      assert.equal((await view(key)).phase, 'preRoll', 'our turn, before the roll');
+      await page.goto(`${fastBase}/?g=${id}#k=${key}`);
+      await page.waitForSelector('#board svg');
+      await page.locator('#choices button', { hasText: 'Roll' }).click();
+      await page.waitForFunction(() => /^You rolled \d+/.test(document.querySelector('#toast').textContent) && !document.querySelector('#toast').hidden);
+      await page.waitForTimeout(4500);
+      assert.ok(await page.locator('#toast').isVisible(), 'still there after 4 s');
+      assert.match(await page.textContent('#toast'), /^You rolled \d+/);
+      // Whatever the roll asks (a 7: the squall, maybe a steal), then End turn; the text stays until then
+      for (let i = 0; i < 10 && !(await view(key)).legal.includes('end'); i++) await move(key, (await view(key)).legal[0]);
+      await page.locator('#choices button', { hasText: 'End turn' }).waitFor();
+      assert.ok(await page.locator('#toast').isVisible(), 'still there before End turn');
+      await page.locator('#choices button', { hasText: 'End turn' }).click();
+      await page.locator('#toast').waitFor({ state: 'hidden' });
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: cards lost to a 7 read as one log line`, async () => {
     const { browser, page, errors } = await open(type);
     try {
