@@ -139,7 +139,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     try {
       await page.goto(base + '/');
       await page.fill('input[name="name"]', 'Tester');
-      await page.check('input[name="sea"][value="1"]');
+      await page.click('[data-game="sea"]');   // New Shores is picked first
       await page.click('button[type="submit"]');
       await page.waitForSelector('#board svg');
       assert.ok(await page.locator('polygon.t-gold').count() >= 2, 'gold fields');
@@ -319,7 +319,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       try {
         if (still) await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.goto(base + '/');
-        await page.click('[data-seat="2"][data-kind=""]');   // you and one bot
+        await page.click('[data-remove="2"]');   // you and one bot
         await page.click('button[type="submit"]');
         await page.waitForSelector('#board svg');
         // Through setup by clicking, to the first time it's ours to roll
@@ -542,7 +542,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     const { browser, page, errors } = await open(type);
     try {
       await page.goto(base + '/');
-      await page.click('[data-seat="2"][data-kind=""]');   // you and one bot
+      await page.click('[data-remove="2"]');   // you and one bot
       await page.click('button[type="submit"]');
       await page.waitForSelector('#board svg');
       // Play by clicking (setup, rolls, squall, ends) until it's our main turn with cards
@@ -621,6 +621,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     const { browser, page } = await open(type);
     try {
       await page.goto(base + '/');
+      await page.click('#more-options');
       await page.check('input[name="faceUp"]');
       await page.click('button[type="submit"]');
       await page.waitForSelector('#shop .project-item');
@@ -670,7 +671,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       await host.fill('input[name="name"]', 'Ann');
       await host.click('[data-seat="1"][data-kind="person"]');
       await host.fill('input[name="name1"]', 'Matt');
-      await host.click('[data-seat="2"][data-kind=""]');
+      await host.click('[data-remove="2"]');
       await host.click('button[type="submit"]');
       await host.waitForSelector('#invites input');
       const link = await host.inputValue('#invites input');
@@ -744,7 +745,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     const { browser, page, errors } = await open(type);
     try {
       await page.goto(base + '/');
-      await page.check('input[name="botsOnly"]');
+      await page.click('[data-mode="watch"]');
       assert.ok(await page.locator('#name-row').isHidden(), 'no name to give');
       assert.equal(await page.locator('#seat-rows button[data-kind="person"]:visible').count(), 0, 'no Friend seats');
       await page.click('button[type="submit"]');
@@ -786,10 +787,59 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  test(`${name}: New game greys out what can't be combined, follows the game's target, and starts what the summary says`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      await page.goto(base + '/');
+      const summary = () => page.textContent('#summary');
+      assert.equal(await summary(), 'You + 2 bots · Classic · 10 Renown to win');
+      // Two-player rules only for exactly 2 players
+      await page.click('#more-options');
+      assert.equal(await page.isDisabled('input[name="two"]'), true, 'not with 3 players');
+      await page.click('[data-remove="2"]');
+      assert.equal(await page.isDisabled('input[name="two"]'), false, 'with 2 players');
+      assert.equal(await page.isDisabled('[data-remove="1"]'), true, 'the last other seat stays');
+      // At most 6 players
+      for (let i = 0; i < 4; i++) await page.click('#add-bot');
+      assert.equal(await page.isDisabled('#add-bot'), true);
+      assert.equal(await page.isDisabled('#add-friend'), true);
+      // Exploration: on its own, no markets, its own target
+      await page.click('[data-game="explore"]');
+      assert.equal(await page.isDisabled('input[name="city"]'), true, 'no city expansion with exploration');
+      assert.equal(await page.isDisabled('input[name="ports"]'), true, 'no Strongest Ports without markets');
+      assert.match(await summary(), /Exploration: Land Ho! · 8 Renown to win$/);
+      // The Pirate Islands can't take the city expansion; New Shores can, and its target goes up by 2
+      await page.click('[data-game="sea"]');
+      await page.click('[data-sea="7"]');
+      assert.equal(await page.isDisabled('input[name="city"]'), true, 'not with the Pirate Islands');
+      await page.click('[data-sea="1"]');
+      await page.check('input[name="city"]');
+      assert.equal(await page.inputValue('#win'), '16');
+      assert.equal(await page.isDisabled('input[name="events"]'), true, 'no event cards with the city expansion');
+      // Just watch: your seat becomes a bot too, and it says so
+      await page.click('[data-mode="watch"]');
+      assert.ok(await page.locator('#watch-row').isVisible(), 'the bot in your place is listed');
+      assert.equal(await summary(), '6 bots · Sea: New Shores with cities · 16 Renown to win');
+      assert.equal(await page.textContent('button[type="submit"]'), 'Start watching');
+      await page.click('[data-mode="play"]');
+      // Back to 3 players, and start: the game is the sea with cities
+      for (let i = 0; i < 3; i++) await page.click('[data-remove="2"]');
+      assert.equal(await summary(), 'You + 2 bots · Sea: New Shores with cities · 16 Renown to win');
+      await page.click('button[type="submit"]');
+      await page.waitForSelector('#board svg');
+      assert.equal(await page.locator('#tab-city').isHidden(), false, 'the City tab');
+      assert.equal(await page.locator('#shop [data-build="ship"]').count(), 1, 'ships');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: the hand limit, round limit and project visibility set on the New game screen are the game's`, async () => {
     const { browser, page, errors } = await open(type);
     try {
       await page.goto(base + '/');
+      await page.click('#more-options');
       await page.fill('input[name="over"]', '9');
       await page.fill('input[name="rounds"]', '15');
       assert.equal(await page.isChecked('input[name="faceUp"]'), false, 'projects are hidden unless you choose face up');

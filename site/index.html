@@ -17,67 +17,79 @@
   </header>
   <main>
     <section id="home" hidden>
-      <form id="new-game" class="panel" autocomplete="off">
-        <h2>New game</h2>
-        <label class="open-offer"><input name="botsOnly" type="checkbox"> Just watch: bots only</label>
-        <p class="note bots-only-note" hidden>Every seat is a bot, yours too. You can pause them, step one move at a time, and change their speed while you watch.</p>
-        <label id="name-row">Your name <input name="name" maxlength="20" placeholder="Your name"></label>
-        <fieldset>
-          <legend id="seats-legend">Other seats</legend>
-          <div id="seat-rows"></div>
-        </fieldset>
-        <label>Renown to win <input name="win" type="number" min="3" max="20" value="10"></label>
-        <label>Hand limit on a 7 <input name="over" type="number" min="4" max="20" value="7"></label>
-        <p class="note">When a 7 is rolled, anyone holding more cards than this loses half.</p>
-        <label>Round limit <input name="rounds" type="number" min="0" max="100" value="0"></label>
-        <p class="note">0: no limit. Otherwise, after that many rounds the most Renown wins (a tie goes to more Lodges).</p>
-        <label class="open-offer"><input name="faceUp" type="checkbox"> Projects face up</label>
-        <fieldset class="variants">
-          <legend>Sea expansion (<a href="/rules.html#sea">rules</a>): ships, the pirate, gold, islands</legend>
-          <label class="open-offer"><input name="sea" type="radio" value="0" checked> No sea</label>
-          <label class="open-offer"><input name="sea" type="radio" value="1"> New Shores: a main island and small islands (14 Renown)</label>
-          <label class="open-offer"><input name="sea" type="radio" value="2"> Four Islands: start on one or two, reach the rest (13)</label>
-          <label class="open-offer"><input name="sea" type="radio" value="3"> Fog Islands: hidden hexes revealed as you sail (12)</label>
-          <label class="open-offer"><input name="sea" type="radio" value="4"> Through the Desert: a strip beyond the desert, gold islands (14)</label>
-          <label class="open-offer"><input name="sea" type="radio" value="5"> The Forgotten Tribe: sail for prizes around the tribe's islands (13)</label>
-          <label class="open-offer"><input name="sea" type="radio" value="6"> Cloth: trade with villages on small islands (14)</label>
-          <label class="open-offer"><input name="sea" type="radio" value="7"> The Pirate Islands: a line of ships to your pirate fortress, warships and a fleet (a fortress and 10)</label>
-          <label class="open-offer"><input name="sea" type="radio" value="8"> Wonders: claim a wonder and build it first (10 and the highest wonder)</label>
-          <label class="open-offer"><input name="sea" type="radio" value="9"> New World: random islands every game (12)</label>
-        </fieldset>
-        <fieldset class="variants">
-          <legend>Variants (<a href="/rules.html#variants">rules</a>)</legend>
-          <label class="open-offer"><input name="friendly" type="checkbox"> Friendly squall: it leaves players with 2 Renown alone</label>
-          <label class="open-offer"><input name="ports" type="checkbox"> Strongest Ports: a title for buildings on markets (1 more Renown to win)</label>
-          <label class="open-offer"><input name="events" type="checkbox"> Event cards instead of dice</label>
-          <label class="open-offer"><input name="two" type="checkbox"> Two players: neutral colours, two rolls a turn, trade tokens (needs exactly 2 seats)</label>
-        </fieldset>
-        <fieldset class="variants">
-          <legend>Variants box scenario (<a href="/rules.html#variant-scenarios">rules</a>): played on its own</legend>
-          <label class="open-offer"><input name="box" type="radio" value="0" checked> None</label>
-          <label class="open-offer"><input name="box" type="radio" value="1"> Fishing: a lake and fishing grounds catch fish tokens to spend; beware the old boot (10)</label>
-          <label class="open-offer"><input name="box" type="radio" value="2"> Rivers: bridges and coins; the richest gains 1 Renown, the poorest lose 2 (10)</label>
-          <label class="open-offer"><input name="box" type="radio" value="3"> Merchant trains: every building earns a wagon, placed by a vote; buildings between wagons are worth more (12)</label>
-          <label class="open-offer"><input name="box" type="radio" value="4"> Raider attack: every building lands raiders on the coast; knights on edges drive them off and take prisoners (12)</label>
-          <label class="open-offer"><input name="box" type="radio" value="5"> Traders and raiders: your wagon carries goods between three works (13)</label>
-        </fieldset>
-        <fieldset class="variants">
-          <legend>Exploration expansion (<a href="/rules.html#exploration">rules</a>): its own game</legend>
-          <label class="open-offer"><input name="explore" type="radio" value="0" checked> None</label>
-          <label class="open-offer"><input name="explore" type="radio" value="1"> 1 Land Ho!: sail, explore and settle (8)</label>
-          <label class="open-offer"><input name="explore" type="radio" value="2"> 2 Pirate lairs: crews capture gold fields; pirate ships (12)</label>
-          <label class="open-offer"><input name="explore" type="radio" value="3"> 3 Fish: hauls from the shoals to the Council (15)</label>
-          <label class="open-offer"><input name="explore" type="radio" value="4"> 4 Spices: crews on spice farms, sacks to the Council (15)</label>
-          <label class="open-offer"><input name="explore" type="radio" value="5"> 5 The full game: every mission (17)</label>
-        </fieldset>
-        <fieldset class="variants">
-          <legend>City expansion (<a href="/rules.html#city">rules</a>)</legend>
-          <label class="open-offer"><input name="city" type="checkbox"> Commodities, city improvements, knights, raiders and progress cards (13 Renown; with a sea scenario, its target + 2; not the Pirate Islands)</label>
-        </fieldset>
-        <p class="note">Off (the default): you draw projects unseen, and others don't see which ones you hold. Face up: 3 projects show and you choose.</p>
-        <button type="submit">Start</button>
-        <p class="note">Seat order is random. Friends get a link each to join.</p>
+      <!-- New game, in three steps: who's playing, which game, and (folded away) house rules.
+           The scenario lists and the summary are drawn by play.js (home()). -->
+      <form id="new-game" class="setup" autocomplete="off">
+        <div class="mode-switch" role="group" aria-label="How you take part">
+          <button type="button" data-mode="play" aria-pressed="true"><strong>Play</strong><span>Take a seat against bots or friends</span></button>
+          <button type="button" data-mode="watch" aria-pressed="false"><strong>Just watch</strong><span>Every seat a bot: pause, step, change the speed</span></button>
+        </div>
+
+        <section class="step" aria-labelledby="step-players">
+          <h2 id="step-players"><span class="step-n">1</span> Who's playing</h2>
+          <div id="name-row" class="seat you">
+            <span class="seat-icon" aria-hidden="true">★</span>
+            <label class="seat-name">Your name <input name="name" maxlength="20" placeholder="Your name"></label>
+          </div>
+          <div id="watch-row" class="seat" hidden><span class="seat-icon" aria-hidden="true">🤖</span><div class="seat-name"><span class="bot-name">Bot 1</span><span class="note">Takes the seat you would have had.</span></div></div>
+          <ol id="seat-rows" class="seats"></ol>
+          <div class="add-seats">
+            <button type="button" id="add-bot">+ Add a bot</button>
+            <button type="button" id="add-friend">+ Add a friend</button>
+          </div>
+          <p id="players-note" class="note"></p>
+        </section>
+
+        <section class="step" aria-labelledby="step-game">
+          <h2 id="step-game"><span class="step-n">2</span> Choose a game</h2>
+          <div id="games" class="choices-grid" role="radiogroup" aria-labelledby="step-game"></div>
+          <div id="scenario-box" class="scenario-box" hidden>
+            <h3 id="scenario-title"></h3>
+            <div id="scenarios" class="scenario-list" role="radiogroup" aria-labelledby="scenario-title"></div>
+          </div>
+          <label id="city-row" class="toggle">
+            <input name="city" type="checkbox">
+            <span><strong>Add the city expansion</strong> Commodities, city improvements, knights who fight off raiders, and progress cards instead of projects. A longer game: best once everyone knows the basics. <a href="/rules.html#city">Rules</a></span>
+          </label>
+          <p id="city-why" class="note" hidden></p>
+        </section>
+
+        <section class="step" aria-labelledby="step-rules">
+          <h2 id="step-rules"><span class="step-n">3</span> House rules <span class="optional">optional</span></h2>
+          <button type="button" id="more-options" class="disclose" aria-expanded="false" aria-controls="options">
+            <span id="options-summary"></span> <span class="disclose-word">Change</span>
+          </button>
+          <div id="options" class="options" hidden>
+            <div class="num-row">
+              <label for="win">Renown to win</label>
+              <div class="stepper"><button type="button" data-step="win" data-by="-1" aria-label="Fewer">−</button><input id="win" name="win" type="number" min="3" max="20" inputmode="numeric"><button type="button" data-step="win" data-by="1" aria-label="More">+</button></div>
+              <p id="win-note" class="note"></p>
+            </div>
+            <div class="num-row">
+              <label for="over">Hand limit on a 7</label>
+              <div class="stepper"><button type="button" data-step="over" data-by="-1" aria-label="Fewer">−</button><input id="over" name="over" type="number" min="4" max="20" value="7" inputmode="numeric"><button type="button" data-step="over" data-by="1" aria-label="More">+</button></div>
+              <p class="note">When a 7 is rolled, anyone holding more cards than this loses half.</p>
+            </div>
+            <div class="num-row">
+              <label for="rounds">Round limit</label>
+              <div class="stepper"><button type="button" data-step="rounds" data-by="-1" aria-label="Fewer">−</button><input id="rounds" name="rounds" type="number" min="0" max="100" value="0" inputmode="numeric"><button type="button" data-step="rounds" data-by="1" aria-label="More">+</button></div>
+              <p class="note">0 means no limit. Otherwise, after that many rounds the most Renown wins (a tie goes to more Lodges). Handy for a shorter game.</p>
+            </div>
+            <label class="toggle" data-rule="faceUp"><input name="faceUp" type="checkbox"><span><strong>Projects face up</strong> Three projects show and you pick one when you buy. Off: you draw unseen and others don't see which ones you hold.</span></label>
+            <label class="toggle" data-rule="friendly"><input name="friendly" type="checkbox"><span><strong>Friendly squall</strong> The squall leaves players with 2 Renown alone. Kinder to beginners.</span></label>
+            <label class="toggle" data-rule="ports"><input name="ports" type="checkbox"><span><strong>Strongest Ports</strong> A title for buildings on markets, and 1 more Renown to win.</span></label>
+            <label class="toggle" data-rule="events"><input name="events" type="checkbox"><span><strong>Event cards instead of dice</strong> Every number still comes up as often as dice would, but with a little event each turn.</span></label>
+            <label class="toggle" data-rule="two"><input name="two" type="checkbox"><span><strong>Two-player rules</strong> Neutral colours get in the way, two rolls a turn, and trade tokens.</span></label>
+            <p class="note"><a href="/rules.html#variants">How the variants work</a></p>
+          </div>
+        </section>
+
+        <div class="start-bar">
+          <p id="summary" class="summary" aria-live="polite"></p>
+          <button type="submit" class="primary start">Start game</button>
+        </div>
         <p id="home-error" class="error" role="alert"></p>
+        <p class="note centre">Seat order and colours are picked at random. <a href="/rules.html">New to the game? Read the rules</a></p>
       </form>
     </section>
 

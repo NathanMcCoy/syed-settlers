@@ -86,101 +86,294 @@ const store = {
 };
 
 // ---------- New game ----------
+// Three steps: who's playing, which game (with its scenario), and house rules folded away. Choices
+// the server would refuse (Settings::parse_for) are greyed out with the reason, so Start always works.
+
+// [id, name, what it is, rules anchor]
+const GAMES = [
+  ['classic', 'Classic', 'Build, trade and race to Renown on one island. Start here if you\'re new.', ''],
+  ['sea', 'Sea', 'Ships, islands, gold and the pirate. Nine scenarios.', 'sea'],
+  ['box', 'Classic twists', 'The classic island with one new idea: fishing, rivers, wagons or raiders.', 'variant-scenarios'],
+  ['explore', 'Exploration', 'Sail an unknown sea, settle new land and finish missions. Its own game.', 'exploration'],
+];
+// Each game's scenarios: [number, name, what it is, Renown to win]
+const SCENARIOS = {
+  sea: ['Sea scenario', [
+    [1, 'New Shores', 'A main island and small islands nearby. The best first sea game.', 14],
+    [2, 'Four Islands', 'Start on one or two islands and reach the rest.', 13],
+    [3, 'Fog Islands', 'Hidden hexes are revealed as you sail.', 12],
+    [4, 'Through the Desert', 'A strip of land beyond the desert, and gold islands.', 14],
+    [5, 'The Forgotten Tribe', 'Sail for prizes around the tribe\'s islands.', 13],
+    [6, 'Cloth', 'Trade with villages on small islands.', 14],
+    [7, 'The Pirate Islands', 'A line of ships to your pirate fortress, warships and a fleet. Win with a fortress and 10.', 10],
+    [8, 'Wonders', 'Claim a wonder and build it first. Win with 10 and the highest wonder.', 10],
+    [9, 'New World', 'Random islands every game.', 12],
+  ]],
+  box: ['Which twist', [
+    [1, 'Fishing', 'A lake and fishing grounds catch fish tokens to spend. Beware the old boot.', 10],
+    [2, 'Rivers', 'Bridges and coins: the richest gain 1 Renown, the poorest lose 2.', 10],
+    [3, 'Merchant trains', 'Every building earns a wagon, placed by a vote. Buildings between wagons are worth more.', 12],
+    [4, 'Raider attack', 'Every building lands raiders on the coast. Knights drive them off and take prisoners.', 12],
+    [5, 'Traders and raiders', 'Your wagon carries goods between three works.', 13],
+  ]],
+  explore: ['Exploration scenario', [
+    [1, 'Land Ho!', 'Sail, explore and settle. The best first exploration game.', 8],
+    [2, 'Pirate lairs', 'Crews capture gold fields; pirate ships.', 12],
+    [3, 'Fish', 'Hauls from the shoals to the Council.', 15],
+    [4, 'Spices', 'Crews on spice farms, sacks to the Council.', 15],
+    [5, 'The full game', 'Every mission at once.', 17],
+  ]],
+};
 
 function home() {
   $('home').hidden = false;
-  // Each other seat: Bot / Friend / Nobody, as a row of buttons (no <select>: WebKit styles those
-  // with a built-in stylesheet that the site's security policy blocks)
-  const rows = $('seat-rows');
-  const kinds = [];
-  const choosers = [];
-  // Up to 5 other seats (6 players); the 5th and 6th start as Nobody
-  for (let i = 1; i <= 5; i++) {
-    const row = document.createElement('div');
-    row.className = 'seat-row';
-    const label = document.createElement('span');
-    label.textContent = `Seat ${i + 1}`;
-    const group = document.createElement('div');
-    group.className = 'pick';
-    group.setAttribute('role', 'group');
-    group.setAttribute('aria-label', `Seat ${i + 1}`);
-    const name = document.createElement('input');
-    name.name = `name${i}`;
-    name.maxLength = 20;
-    name.placeholder = "Friend's name";
-    kinds[i] = i <= 2 ? 'bot' : '';
-    const choose = kind => {
-      kinds[i] = kind;
-      for (const b of group.children) b.setAttribute('aria-pressed', String(b.dataset.kind === kind));
-      name.hidden = kind !== 'person';
-    };
-    for (const [kind, text] of [['bot', 'Bot'], ['person', 'Friend'], ['', 'Nobody']]) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.textContent = text;
-      b.dataset.kind = kind;
-      b.dataset.seat = i;
-      b.addEventListener('click', () => choose(kind));
-      group.append(b);
-    }
-    choose(kinds[i]);
-    choosers[i] = choose;
-    row.append(label, group, name);
-    rows.append(row);
-  }
-  const saved = store.get('settlers.name');
-  if (saved) $('new-game').elements.name.value = saved;
+  const form = $('new-game');
+  const f = form.elements;
+  // The seats besides yours: { kind: 'bot' | 'person', name }
+  const seats = [{ kind: 'bot', name: '' }, { kind: 'bot', name: '' }];
+  const pick = { mode: 'play', game: 'classic', sea: 1, box: 1, explore: 1 };
+  let winTouched = false;
 
-  // Bots only: no name, every seat a bot (yours too), so a Friend seat becomes a Bot and Friend goes
-  const botsOnly = $('new-game').elements.botsOnly;
-  const syncBotsOnly = () => {
-    const on = botsOnly.checked;
-    $('name-row').hidden = on;
-    document.querySelector('.bots-only-note').hidden = !on;
-    $('seats-legend').textContent = on ? 'The other bots (your seat is a bot too)' : 'Other seats';
-    for (const b of rows.querySelectorAll('button[data-kind="person"]')) b.hidden = on;
-    if (on) for (let i = 1; i <= 5; i++) if (kinds[i] === 'person') choosers[i]('bot');
+  const players = () => seats.length + 1;
+  const scenario = () => (pick.game === 'classic' ? 0 : pick[pick.game]);
+  // The Renown to win the server would use for this game (settings.rs), before Strongest Ports' +1
+  const defaultWin = () => {
+    const s = SCENARIOS[pick.game]?.[1].find(x => x[0] === scenario());
+    const base = s ? s[3] : 10;
+    if (!f.city.checked || f.city.disabled) return base;
+    return pick.game === 'sea' ? base + 2 : 13;
   };
-  botsOnly.addEventListener('change', syncBotsOnly);
-  syncBotsOnly();
 
-  $('new-game').addEventListener('submit', async e => {
-    e.preventDefault();
-    const f = e.target.elements;
-    const name = f.name.value.trim();
-    if (!f.botsOnly.checked) store.set('settlers.name', name);
-    const seats = [f.botsOnly.checked ? { kind: 'bot' } : { kind: 'person', name }];
-    for (let i = 1; i <= 5; i++) {
-      const kind = kinds[i];
-      if (kind) seats.push({ kind, name: kind === 'person' ? f[`name${i}`].value.trim() : undefined });
+  // ----- Step 1: seats -----
+  const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+  function drawSeats() {
+    const list = $('seat-rows');
+    list.replaceChildren();
+    seats.forEach((s, j) => {
+      const i = j + 1;   // seat 0 is you
+      const row = make('li', { className: `seat ${s.kind}` });
+      const icon = make('span', { className: 'seat-icon', textContent: s.kind === 'bot' ? '🤖' : '🙂' }); icon.setAttribute('aria-hidden', 'true');
+      const who = make('div', { className: 'seat-name' });
+      if (s.kind === 'person') {
+        const name = make('input', { name: `name${i}`, maxLength: 20, placeholder: "Friend's name", value: s.name });
+        name.setAttribute('aria-label', `Seat ${i + 1}: friend's name`);
+        name.addEventListener('input', () => { s.name = name.value; drawSummary(); });
+        who.append(name, make('span', { className: 'note', textContent: 'Gets their own link to join once you start.' }));
+      } else {
+        who.append(make('span', { className: 'bot-name', textContent: `Bot ${seats.slice(0, j + 1).filter(x => x.kind === 'bot').length + (pick.mode === 'watch' ? 1 : 0)}` }));
+      }
+      const kind = make('div', { className: 'pick seg', hidden: pick.mode === 'watch' });
+      kind.setAttribute('role', 'group');
+      kind.setAttribute('aria-label', `Seat ${i + 1}`);
+      for (const [k, text] of [['bot', 'Bot'], ['person', 'Friend']]) {
+        const b = make('button', { type: 'button', textContent: text, hidden: k === 'person' && pick.mode === 'watch' });
+        b.dataset.kind = k;
+        b.dataset.seat = i;
+        b.setAttribute('aria-pressed', String(s.kind === k));
+        b.addEventListener('click', () => {
+          s.kind = k;
+          drawSeats();
+          if (k === 'person') $('seat-rows').querySelector(`input[name="name${i}"]`)?.focus();
+        });
+        kind.append(b);
+      }
+      const remove = make('button', { type: 'button', className: 'remove', textContent: '✕', disabled: seats.length === 1, title: 'Remove this seat' });
+      remove.dataset.remove = i;
+      remove.setAttribute('aria-label', `Remove seat ${i + 1}`);
+      remove.addEventListener('click', () => { seats.splice(j, 1); update(); });
+      row.append(icon, who, kind, remove);
+      list.append(row);
+    });
+    const full = players() >= 6;
+    $('add-bot').disabled = full;
+    $('add-friend').disabled = full;
+    $('add-friend').hidden = pick.mode === 'watch';
+    const n = players();
+    $('players-note').textContent = [
+      `${n} players.`,
+      full ? 'That\'s the most a game can have.' : '',
+      n >= 5 ? 'With 5 or 6 the island is bigger, and players build in pairs of turns.' : '',
+      n === 2 && pick.mode === 'play' ? 'Just two? The two-player rules (step 3) make it play better.' : '',
+    ].filter(Boolean).join(' ');
+  }
+  $('add-bot').addEventListener('click', () => { seats.push({ kind: 'bot', name: '' }); update(); });
+  $('add-friend').addEventListener('click', () => {
+    seats.push({ kind: 'person', name: '' });
+    update();
+    $('seat-rows').querySelector(`input[name="name${seats.length}"]`)?.focus();
+  });
+
+  // ----- Step 2: the game and its scenario -----
+  const radio = (group, value, title, text, extra) => {
+    const b = make('button', { type: 'button', className: 'choice' });
+    b.setAttribute('role', 'radio');
+    b.dataset[group] = value;
+    b.append(make('strong', { textContent: title }));
+    if (extra) b.append(make('span', { className: 'chip', textContent: extra }));
+    b.append(make('span', { className: 'choice-text', textContent: text }));
+    return b;
+  };
+  for (const [g, name, text] of GAMES) {
+    const b = radio('game', g, name, text, g === 'classic' ? 'Start here' : '');
+    b.addEventListener('click', () => { pick.game = g; winTouched = false; update(); });
+    $('games').append(b);
+  }
+  function drawScenarios() {
+    const box = $('scenario-box');
+    const list = SCENARIOS[pick.game];
+    box.hidden = !list;
+    if (!list) return;
+    const anchor = GAMES.find(g => g[0] === pick.game)[3];
+    $('scenario-title').replaceChildren(list[0], ' ', make('a', { href: `/rules.html#${anchor}`, textContent: 'rules', className: 'small' }));
+    const wrap = $('scenarios');
+    wrap.replaceChildren();
+    for (const [n, name, text, win] of list[1]) {
+      const b = radio(pick.game, n, name, text, `${win} Renown`);
+      b.classList.add('scenario');
+      b.setAttribute('aria-checked', String(pick[pick.game] === n));
+      b.addEventListener('click', () => { pick[pick.game] = n; winTouched = false; update(); });
+      wrap.append(b);
     }
+  }
+
+  // ----- Step 3: house rules (and what can't be combined) -----
+  // Why a rule can't be used with what's picked; '' when it can
+  const why = {
+    city: () => (pick.game === 'explore' ? 'Exploration is played on its own.'
+      : pick.game === 'box' ? 'A twist is played on its own.'
+      : pick.game === 'sea' && pick.sea === 7 ? 'The Pirate Islands need Pilot projects, which the city expansion replaces.' : ''),
+    events: () => (pick.game === 'explore' ? 'Not with Exploration.' : pick.game === 'box' ? 'Not with a twist.' : f.city.checked ? 'Not with the city expansion.' : ''),
+    two: () => (players() !== 2 ? 'Only for exactly 2 players.' : pick.game === 'explore' ? 'Not with Exploration.' : f.city.checked ? 'Not with the city expansion.' : ''),
+    faceUp: () => (pick.game === 'explore' || f.city.checked || (pick.game === 'box' && pick.box === 4) ? 'This game has no projects.' : ''),
+    friendly: () => '',
+    ports: () => (pick.game === 'explore' ? 'Exploration has no markets.' : ''),
+  };
+  function drawRules() {
+    // The city expansion first: the others depend on it
+    const cityWhy = why.city();
+    f.city.disabled = !!cityWhy;
+    if (cityWhy) f.city.checked = false;
+    $('city-row').classList.toggle('off', !!cityWhy);
+    $('city-why').hidden = !cityWhy;
+    $('city-why').textContent = cityWhy;
+    for (const label of document.querySelectorAll('[data-rule]')) {
+      const rule = label.dataset.rule;
+      const reason = why[rule]();
+      const input = f[rule];
+      input.disabled = !!reason;
+      if (reason) input.checked = false;
+      label.classList.toggle('off', !!reason);
+      let note = label.querySelector('.why');
+      if (!note) { note = make('em', { className: 'why' }); label.querySelector('span').append(note); }
+      note.textContent = reason ? ` ${reason}` : '';
+    }
+    if (!winTouched) f.win.value = defaultWin();
+    const target = Number(f.win.value) + (f.ports.checked ? 1 : 0);
+    $('win-note').textContent = (Number(f.win.value) === defaultWin() ? 'The usual target for this game.' : `This game usually plays to ${defaultWin()}.`)
+      + (f.ports.checked ? ` With Strongest Ports: ${target}.` : '');
+  }
+
+  // ----- The summary over the Start button -----
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  function gameName() {
+    const g = GAMES.find(x => x[0] === pick.game)[1];
+    const s = SCENARIOS[pick.game]?.[1].find(x => x[0] === scenario());
+    return (s ? `${g}: ${s[1]}` : g) + (f.city.checked ? ' with cities' : '');
+  }
+  function drawSummary() {
+    const bots = seats.filter(s => s.kind === 'bot').length;
+    const friends = seats.length - bots;
+    const who = pick.mode === 'watch' ? plural(players(), 'bot', 'bots')
+      : ['You', bots && plural(bots, 'bot', 'bots'), friends && plural(friends, 'friend', 'friends')].filter(Boolean).join(' + ');
+    const target = Number(f.win.value) + (f.ports.checked ? 1 : 0);
+    $('summary').replaceChildren(make('strong', { textContent: who }), ` · ${gameName()} · ${target} Renown to win`);
+    form.querySelector('.start').textContent = pick.mode === 'watch' ? 'Start watching' : friends ? 'Start and get invite links' : 'Start game';
+    // House rules, folded: what's set, in a line
+    const changed = [];
+    if (Number(f.over.value) !== 7) changed.push(`hand limit ${f.over.value}`);
+    if (Number(f.rounds.value) > 0) changed.push(`${f.rounds.value} rounds`);
+    for (const [r, text] of [['faceUp', 'projects face up'], ['friendly', 'friendly squall'], ['ports', 'Strongest Ports'], ['events', 'event cards'], ['two', 'two-player rules']]) {
+      if (f[r].checked) changed.push(text);
+    }
+    $('options-summary').textContent = `${target} Renown to win · ${changed.length ? changed.join(' · ') : 'standard rules'}`;
+  }
+
+  function update() {
+    for (const b of form.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === pick.mode));
+    for (const b of $('games').children) b.setAttribute('aria-checked', String(b.dataset.game === pick.game));
+    $('name-row').hidden = pick.mode === 'watch';
+    $('watch-row').hidden = pick.mode !== 'watch';
+    drawSeats();
+    drawScenarios();
+    drawRules();
+    drawSummary();
+  }
+
+  for (const b of form.querySelectorAll('[data-mode]')) {
+    b.addEventListener('click', () => {
+      pick.mode = b.dataset.mode;
+      if (pick.mode === 'watch') for (const s of seats) s.kind = 'bot';
+      update();
+    });
+  }
+  $('more-options').addEventListener('click', () => {
+    const open = $('options').hidden;
+    $('options').hidden = !open;
+    $('more-options').setAttribute('aria-expanded', String(open));
+    $('more-options').querySelector('.disclose-word').textContent = open ? 'Hide' : 'Change';
+  });
+  for (const b of form.querySelectorAll('[data-step]')) {
+    b.addEventListener('click', () => {
+      const input = f[b.dataset.step];
+      input.value = Math.min(Number(input.max), Math.max(Number(input.min), Number(input.value) + Number(b.dataset.by)));
+      if (input === f.win) winTouched = true;
+      update();
+    });
+  }
+  f.win.addEventListener('input', () => { winTouched = true; update(); });
+  for (const name of ['over', 'rounds']) f[name].addEventListener('input', drawSummary);
+  for (const name of ['city', 'faceUp', 'friendly', 'ports', 'events', 'two']) {
+    f[name].addEventListener('change', () => { if (name === 'city') winTouched = false; update(); });
+  }
+
+  const saved = store.get('settlers.name');
+  if (saved) f.name.value = saved;
+  update();
+
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const watch = pick.mode === 'watch';
+    const name = f.name.value.trim();
+    if (!watch) store.set('settlers.name', name);
+    const all = [watch ? { kind: 'bot' } : { kind: 'person', name }];
+    for (const s of seats) all.push(s.kind === 'person' ? { kind: 'person', name: s.name.trim() } : { kind: 'bot' });
     const settings = {};
-    if (Number(f.win.value) !== 10) settings.win = Number(f.win.value);
+    if (winTouched && Number(f.win.value) !== defaultWin()) settings.win = Number(f.win.value);
     if (Number(f.over.value) !== 7) settings['discard.over'] = Number(f.over.value);
     if (Number(f.rounds.value) !== 0) settings.rounds = Number(f.rounds.value);
     if (f.faceUp.checked) settings['projects.faceUp'] = true;
-    const explore = new FormData(e.target).get('explore');
-    if (explore && explore !== '0') settings.explore = Number(explore);
-    const box = new FormData(e.target).get('box');
-    if (box && box !== '0') settings['box.scenario'] = Number(box);
-    const sea = new FormData(e.target).get('sea');
-    if (sea && sea !== '0') {
+    if (pick.game === 'explore') settings.explore = pick.explore;
+    if (pick.game === 'box') settings['box.scenario'] = pick.box;
+    if (pick.game === 'sea') {
       settings.sea = true;
-      settings['sea.scenario'] = Number(sea);
+      settings['sea.scenario'] = pick.sea;
     }
-    for (const [box, name] of [['friendly', 'variant.friendly'], ['ports', 'variant.ports'], ['events', 'variant.events'], ['two', 'variant.two'], ['city', 'city']]) {
-      if (f[box].checked) settings[name] = true;
+    for (const [box, key] of [['friendly', 'variant.friendly'], ['ports', 'variant.ports'], ['events', 'variant.events'], ['two', 'variant.two'], ['city', 'city']]) {
+      if (f[box].checked) settings[key] = true;
     }
     $('home-error').textContent = '';
+    const start = form.querySelector('.start');
+    start.disabled = true;
     try {
-      const res = await fetch('/api/games', { method: 'POST', body: JSON.stringify({ seats, settings }) });
+      const res = await fetch('/api/games', { method: 'POST', body: JSON.stringify({ seats: all, settings }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       store.set(`settlers.key.${data.id}`, data.key);
       store.set(`settlers.invites.${data.id}`, JSON.stringify(data.invites));
       location.href = `/?g=${data.id}`;
     } catch (err) {
-      $('home-error').textContent = err.message;
+      $('home-error').textContent = `Couldn't start the game: ${err.message}`;
+      start.disabled = false;
     }
   });
 }
