@@ -130,7 +130,7 @@ function home() {
   const form = $('new-game');
   const f = form.elements;
   // The seats besides yours: { kind: 'bot' | 'person', name }
-  const seats = [{ kind: 'bot', name: '' }, { kind: 'bot', name: '' }];
+  const seats = [{ kind: 'bot' }, { kind: 'bot' }];
   const pick = { mode: 'play', game: 'classic', sea: 1, box: 1, explore: 1 };
   let winTouched = false;
 
@@ -155,10 +155,9 @@ function home() {
       const icon = make('span', { className: 'seat-icon', textContent: s.kind === 'bot' ? '🤖' : '🙂' }); icon.setAttribute('aria-hidden', 'true');
       const who = make('div', { className: 'seat-name' });
       if (s.kind === 'person') {
-        const name = make('input', { name: `name${i}`, maxLength: 20, placeholder: "Friend's name", value: s.name });
-        name.setAttribute('aria-label', `Seat ${i + 1}: friend's name`);
-        name.addEventListener('input', () => { s.name = name.value; drawSummary(); });
-        who.append(name, make('span', { className: 'note', textContent: 'Gets their own link to join once you start.' }));
+        const friends = seats.slice(0, j + 1).filter(x => x.kind === 'person').length;
+        who.append(make('span', { className: 'bot-name', textContent: `Friend ${friends}` }),
+          make('span', { className: 'note', textContent: 'An open seat: a friend takes it with the invite link and types their name.' }));
       } else {
         who.append(make('span', { className: 'bot-name', textContent: `Bot ${seats.slice(0, j + 1).filter(x => x.kind === 'bot').length + (pick.mode === 'watch' ? 1 : 0)}` }));
       }
@@ -170,11 +169,7 @@ function home() {
         b.dataset.kind = k;
         b.dataset.seat = i;
         b.setAttribute('aria-pressed', String(s.kind === k));
-        b.addEventListener('click', () => {
-          s.kind = k;
-          drawSeats();
-          if (k === 'person') $('seat-rows').querySelector(`input[name="name${i}"]`)?.focus();
-        });
+        b.addEventListener('click', () => { s.kind = k; update(); });
         kind.append(b);
       }
       const remove = make('button', { type: 'button', className: 'remove', textContent: '✕', disabled: seats.length === 1, title: 'Remove this seat' });
@@ -196,12 +191,8 @@ function home() {
       n === 2 && pick.mode === 'play' ? 'Just two? The two-player rules (step 3) make it play better.' : '',
     ].filter(Boolean).join(' ');
   }
-  $('add-bot').addEventListener('click', () => { seats.push({ kind: 'bot', name: '' }); update(); });
-  $('add-friend').addEventListener('click', () => {
-    seats.push({ kind: 'person', name: '' });
-    update();
-    $('seat-rows').querySelector(`input[name="name${seats.length}"]`)?.focus();
-  });
+  $('add-bot').addEventListener('click', () => { seats.push({ kind: 'bot' }); update(); });
+  $('add-friend').addEventListener('click', () => { seats.push({ kind: 'person' }); update(); });
 
   // ----- Step 2: the game and its scenario -----
   const radio = (group, value, title, text, extra) => {
@@ -287,7 +278,7 @@ function home() {
       : ['You', bots && plural(bots, 'bot', 'bots'), friends && plural(friends, 'friend', 'friends')].filter(Boolean).join(' + ');
     const target = Number(f.win.value) + (f.ports.checked ? 1 : 0);
     $('summary').replaceChildren(make('strong', { textContent: who }), ` · ${gameName()} · ${target} Renown to win`);
-    form.querySelector('.start').textContent = pick.mode === 'watch' ? 'Start watching' : friends ? 'Start and get invite links' : 'Start game';
+    form.querySelector('.start').textContent = pick.mode === 'watch' ? 'Start watching' : friends ? 'Start and get the invite link' : 'Start game';
     // House rules, folded: what's set, in a line
     const changed = [];
     if (Number(f.over.value) !== 7) changed.push(`hand limit ${f.over.value}`);
@@ -346,7 +337,8 @@ function home() {
     const name = f.name.value.trim();
     if (!watch) store.set('settlers.name', name);
     const all = [watch ? { kind: 'bot' } : { kind: 'person', name }];
-    for (const s of seats) all.push(s.kind === 'person' ? { kind: 'person', name: s.name.trim() } : { kind: 'bot' });
+    // A friend's seat goes without a name: it's open until someone joins through the invite link
+    for (const s of seats) all.push({ kind: s.kind });
     const settings = {};
     if (winTouched && Number(f.win.value) !== defaultWin()) settings.win = Number(f.win.value);
     if (Number(f.over.value) !== 7) settings['discard.over'] = Number(f.over.value);
@@ -369,7 +361,6 @@ function home() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       store.set(`settlers.key.${data.id}`, data.key);
-      store.set(`settlers.invites.${data.id}`, JSON.stringify(data.invites));
       location.href = `/?g=${data.id}`;
     } catch (err) {
       $('home-error').textContent = `Couldn't start the game: ${err.message}`;
@@ -388,11 +379,12 @@ let moveFrom = null;
 
 async function game(gameId) {
   id = gameId;
-  const fromLink = new URLSearchParams(location.hash.slice(1)).get('k');
-  if (fromLink) {
-    store.set(`settlers.key.${id}`, fromLink);
-    history.replaceState(null, '', `/?g=${id}`);
-  }
+  const fromHash = new URLSearchParams(location.hash.slice(1));
+  const fromLink = fromHash.get('k');
+  // The game's invite link (#join=...): a name takes the next open seat (showJoin)
+  const invite = fromHash.get('join');
+  if (fromLink) store.set(`settlers.key.${id}`, fromLink);
+  if (fromLink || invite) history.replaceState(null, '', `/?g=${id}`);
   key = store.get(`settlers.key.${id}`) || '';
   $('game').hidden = false;
   document.body.classList.add('in-game');
@@ -406,8 +398,17 @@ async function game(gameId) {
   isHost = !!data.host;
   setupPace();
   drawBoard();
-  showInvites();
   render(data);
+  // Through the invite link, with no seat here yet (someone already seated just carries on)
+  if (invite && data.view.you === null && !isHost) showJoin(invite, data);
+  $('invite-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('invite-link').value); $('invite-copy').textContent = 'Copied'; } catch { $('invite-link').select(); }
+  });
+  $('invite-link').addEventListener('focus', () => $('invite-link').select());
+  $('invite-share').hidden = !navigator.share;
+  $('invite-share').addEventListener('click', () => {
+    navigator.share({ title: 'Syed Settlers', text: 'Join my game of Syed Settlers', url: $('invite-link').value }).catch(() => { /* closed */ });
+  });
   const live = new EventSource(`/api/games/${id}/live?k=${encodeURIComponent(key)}`);
   live.onmessage = e => render(JSON.parse(e.data));
   $('trade').addEventListener('click', () => {
@@ -591,6 +592,7 @@ function render(data) {
   showBought(v, before);
   drawChoices(v);
   drawPlayers(v);
+  showInvites(snap);
   drawHand(v);
   drawShop(v);
   drawOffer(v);
@@ -1729,7 +1731,8 @@ function drawPlayers(v) {
     name.textContent = `${seat.name}${s === v.you ? ' (you)' : ''}`;
     const tag = document.createElement('span');
     tag.className = 'tag';
-    tag.textContent = seat.kind === 'bot' ? 'bot' : seat.online || s === v.you ? '' : 'away';
+    tag.textContent = seat.kind === 'bot' ? 'bot' : seat.open ? '' : seat.online || s === v.you ? '' : 'away';
+    if (seat.open) li.classList.add('open-seat');
     const renown = document.createElement('span');
     renown.className = 'renown';
     renown.textContent = `${p.renown}/${v.win}`;
@@ -2099,27 +2102,61 @@ function drawLog() {
   if (following) box.scrollTop = box.scrollHeight;
 }
 
-function showInvites() {
-  let invites = [];
-  try { invites = JSON.parse(store.get(`settlers.invites.${id}`) || '[]'); } catch { /* none */ }
-  $('tab-invite').hidden = invites.length === 0;
-  $('invites').replaceChildren(...invites.map(inv => {
+// The Invite tab: the game's one link, for the players while a seat is open (the server sends it then)
+function showInvites(data) {
+  const open = data.seats.filter(s => s.open).length;
+  const had = !$('tab-invite').hidden;
+  $('tab-invite').hidden = !data.invite;
+  if (!data.invite) {
+    if (had && currentTab() === 'invite') showTab('build', false);
+    return;
+  }
+  $('invite-link').value = `${location.origin}/?g=${id}#join=${data.invite}`;
+  $('invite-open').textContent = `${open === 1 ? '1 seat is' : `${open} seats are`} still open. When it's an open seat's turn, the game waits for someone to take it.`;
+}
+
+// Opened through the invite link: who's playing, and a name to take the next open seat
+function showJoin(invite, data) {
+  const dialog = $('join');
+  const full = () => {
+    $('join-title').textContent = 'This game is full';
+    $('join-text').textContent = 'Every seat is taken, but you can still watch.';
+    $('join-name-row').hidden = true;
+    $('join-go').hidden = true;
+    $('join-watch').textContent = 'Watch';
+  };
+  const open = data.seats.filter(s => s.open).length;
+  $('join-text').textContent = `${open === 1 ? '1 seat is' : `${open} seats are`} open. Type your name to take one.`;
+  $('join-players').replaceChildren(...data.seats.map((s, i) => {
     const li = document.createElement('li');
-    const link = `${location.origin}/?g=${id}#k=${inv.key}`;
-    const label = document.createElement('span');
-    label.textContent = `${inv.name}: `;
-    const input = document.createElement('input');
-    input.readOnly = true;
-    input.value = link;
-    const copy = document.createElement('button');
-    copy.type = 'button';
-    copy.textContent = 'Copy';
-    copy.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(link); copy.textContent = 'Copied'; } catch { input.select(); }
-    });
-    li.append(label, input, copy);
+    li.className = `p${i}${s.open ? ' open-seat' : ''}`;
+    li.textContent = s.open ? 'Open seat' : `${s.name}${s.kind === 'bot' ? ' (bot)' : ''}`;
     return li;
   }));
+  if (!open) full();
+  $('join-name').value = store.get('settlers.name') || '';
+  $('join-watch').addEventListener('click', () => dialog.close());
+  $('join-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const name = $('join-name').value.trim();
+    if (!name) { $('join-error').textContent = 'Type a name first.'; return; }
+    $('join-go').disabled = true;
+    $('join-error').textContent = '';
+    try {
+      const res = await fetch(`/api/games/${id}/join`, { method: 'POST', body: JSON.stringify({ invite, name }) });
+      const out = await res.json();
+      if (res.status === 409) { full(); return; }
+      if (!res.ok) throw new Error(out.error);
+      store.set(`settlers.key.${id}`, out.key);
+      store.set('settlers.name', name);
+      location.reload();   // the page opens again, now with your seat
+    } catch (err) {
+      $('join-error').textContent = `Couldn't join: ${err.message}`;
+      $('join-go').disabled = false;
+    }
+  });
+  dialog.showModal();
+  if (open) $('join-name').focus();
 }
 
 const gameId = new URLSearchParams(location.search).get('g');

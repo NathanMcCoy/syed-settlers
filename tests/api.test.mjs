@@ -505,3 +505,36 @@ test('cards one player loses in a row are one log entry', async () => {
     if (k && e.lost) assert.ok(!(g.log[k - 1].lost && g.log[k - 1].seat === e.seat), 'one entry per player per discard');
   });
 });
+
+// One invite link per game: a friend's seat without a name is open, and whoever opens the link gives a
+// name and takes the next open seat. Only players (not watchers) see the link, and only while a seat is open.
+test('friends join through the game\'s one invite link and name themselves', async () => {
+  const made = await (await post('/api/games', { seats: [{ kind: 'person', name: 'Ann' }, { kind: 'person' }, { kind: 'person' }, { kind: 'bot' }] })).json();
+  const { id, key, invite, invites } = made;
+  assert.ok(invite, 'an invite token');
+  assert.deepEqual(invites, [], 'no per-seat links for open seats');
+  const host = await getJson(`/api/games/${id}?k=${key}`);
+  assert.equal(host.invite, invite, 'a player sees the invite');
+  assert.equal(host.seats.filter(s => s.open).length, 2);
+  assert.equal((await getJson(`/api/games/${id}`)).invite, undefined, 'a watcher does not');
+  // A wrong token, then two friends with the same name
+  assert.equal((await post(`/api/games/${id}/join`, { invite: 'nope', name: 'Matt' })).status, 403);
+  const matt = await (await post(`/api/games/${id}/join`, { invite, name: ' Matt ' })).json();
+  assert.equal(matt.name, 'Matt');
+  const mine = await getJson(`/api/games/${id}?k=${matt.key}`);
+  assert.equal(mine.view.you, matt.seat, 'the key opens the seat taken');
+  assert.equal(mine.seats[matt.seat].open, false);
+  assert.equal(mine.invite, invite, 'a friend who joined can pass the link on');
+  const second = await (await post(`/api/games/${id}/join`, { invite, name: 'matt' })).json();
+  assert.equal(second.name, 'matt 2', 'two players never share a name');
+  assert.notEqual(second.seat, matt.seat);
+  // Full: no more seats, and the link is no longer handed out
+  const full = await post(`/api/games/${id}/join`, { invite, name: 'Late' });
+  assert.equal(full.status, 409);
+  assert.match((await full.json()).error, /every seat is taken/);
+  assert.equal((await getJson(`/api/games/${id}?k=${key}`)).invite, undefined);
+  // A game with no open seats has no invite at all
+  const solo = await (await post('/api/games', { seats: [{ kind: 'person' }, { kind: 'bot' }] })).json();
+  assert.equal(solo.invite, null);
+  assert.equal((await post(`/api/games/${solo.id}/join`, { invite: 'x', name: 'Z' })).status, 403);
+});

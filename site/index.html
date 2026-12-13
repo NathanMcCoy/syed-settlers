@@ -217,11 +217,31 @@
           </div>
 
           <div id="panel-invite" class="panel tab-panel" role="tabpanel" aria-labelledby="tab-invite" hidden>
-            <p class="note">Send each friend their own link. It opens their seat.</p>
-            <ul id="invites" class="invites"></ul>
+            <h2>Invite friends</h2>
+            <p class="note">Send everyone this one link. Whoever opens it types their name and takes an open seat.</p>
+            <div class="invite-link">
+              <input id="invite-link" readonly aria-label="Invite link">
+              <button type="button" id="invite-copy" class="primary">Copy</button>
+              <button type="button" id="invite-share" hidden>Share</button>
+            </div>
+            <p id="invite-open" class="note"></p>
           </div>
         </aside>
       </div>
+      <!-- Opened through the invite link without a seat yet: a name, then the next open seat -->
+      <dialog id="join" class="game-over join" aria-labelledby="join-title">
+        <form id="join-form" method="dialog" autocomplete="off">
+          <h2 id="join-title">Join the game</h2>
+          <p id="join-text" class="game-over-text"></p>
+          <ul id="join-players" class="join-players" aria-label="Who's playing"></ul>
+          <label id="join-name-row" class="join-name">Your name <input id="join-name" name="name" maxlength="20" placeholder="Your name" required></label>
+          <p id="join-error" class="error" role="alert"></p>
+          <div class="game-over-buttons">
+            <button type="button" id="join-watch">Just watch</button>
+            <button type="submit" id="join-go" class="primary">Join</button>
+          </div>
+        </form>
+      </dialog>
       <!-- The end of the game, announced (bug report 13); once per game in this browser -->
       <dialog id="game-over" class="game-over" aria-labelledby="game-over-title">
         <div id="game-over-trophy" class="trophy" aria-hidden="true">🏆</div>

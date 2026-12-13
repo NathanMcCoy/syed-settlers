@@ -1,6 +1,6 @@
 // The pages in real browsers: WebKit (Safari's engine, as on iPhones) and Chromium (Android, desktop).
-// A person plays against bots only by clicking what the page lights up; a friend's link opens their
-// own seat; nothing logs an error (including the security policy refusing something); phones don't
+// A person plays against bots only by clicking what the page lights up; the invite link gives each friend
+// a seat; nothing logs an error (including the security policy refusing something); phones don't
 // scroll sideways.
 import { test as nodeTest, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -288,24 +288,45 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     });
   }
 
-  test(`${name}: a friend's link opens their own seat and the key leaves the address`, async () => {
+  test(`${name}: one invite link: each friend who opens it types a name and takes an open seat; once full, others watch`, async () => {
     const { browser, page, errors } = await open(type);
     try {
       await page.goto(base + '/');
+      await page.fill('input[name="name"]', 'Ann');
       await page.click('[data-seat="1"][data-kind="person"]');
-      await page.fill('input[name="name1"]', 'Matt');
+      await page.click('[data-seat="2"][data-kind="person"]');
       await page.click('button[type="submit"]');
-      await page.waitForSelector('#invites input');
-      const link = await page.inputValue('#invites input');
-      assert.match(link, /\/\?g=[A-Za-z0-9]{12}#k=/);
-      const friend = await (await browser.newContext()).newPage();
-      friend.on('pageerror', e => errors.push(e.message));
-      await friend.goto(link);
-      await friend.waitForSelector('.player strong');
-      await friend.waitForFunction(() => [...document.querySelectorAll('.player strong')].some(s => s.textContent === 'Matt (you)'));
-      assert.ok(!friend.url().includes('#k='), 'the key is stored, not left in the address');
-      // The host sees Matt as online once his page is open
-      await page.waitForFunction(() => ![...document.querySelectorAll('.player')].some(p => p.textContent.includes('Matt') && p.textContent.includes('away')));
+      await page.waitForSelector('#invite-link');
+      assert.equal(await page.locator('.player.open-seat').count(), 2, 'two open seats');
+      const link = await page.inputValue('#invite-link');
+      assert.match(link, /\/\?g=[A-Za-z0-9]{12}#join=/);
+      // Two friends, the same link
+      const join = async name => {
+        const friend = await (await browser.newContext()).newPage();
+        friend.on('pageerror', e => errors.push(e.message));
+        await friend.goto(link);
+        await friend.locator('#join[open]').waitFor();
+        assert.ok(!friend.url().includes('#join='), 'the invite leaves the address');
+        await friend.fill('#join-name', name);
+        await friend.click('#join-go');
+        await friend.waitForFunction(n => [...document.querySelectorAll('.player strong')].some(s => s.textContent === `${n} (you)`), name);
+        return friend;
+      };
+      const matt = await join('Matt');
+      await page.waitForFunction(() => document.querySelectorAll('.player.open-seat').length === 1);
+      await join('Todd');
+      // Full: the host's Invite tab goes, both friends show as online, and a latecomer can only watch
+      await page.waitForSelector('#tab-invite[hidden]', { state: 'attached' });
+      await page.waitForFunction(() => ['Matt', 'Todd'].every(n => [...document.querySelectorAll('.player')].some(p => p.textContent.includes(n) && !p.textContent.includes('away'))));
+      assert.equal(await matt.locator('#tab-invite').isHidden(), true);
+      const late = await (await browser.newContext()).newPage();
+      late.on('pageerror', e => errors.push(e.message));
+      await late.goto(link);
+      await late.locator('#join[open]').waitFor();
+      assert.equal(await late.textContent('#join-title'), 'This game is full');
+      await late.click('#join-watch');
+      await late.locator('#join[open]').waitFor({ state: 'detached' }).catch(() => {});
+      assert.equal(await late.locator('#join').evaluate(d => d.open), false);
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();
@@ -670,14 +691,16 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       await host.goto(base + '/');
       await host.fill('input[name="name"]', 'Ann');
       await host.click('[data-seat="1"][data-kind="person"]');
-      await host.fill('input[name="name1"]', 'Matt');
       await host.click('[data-remove="2"]');
       await host.click('button[type="submit"]');
-      await host.waitForSelector('#invites input');
-      const link = await host.inputValue('#invites input');
+      await host.waitForSelector('#invite-link');
+      const link = await host.inputValue('#invite-link');
       const friend = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
       friend.on('pageerror', e => errors.push(e.message));
       await friend.goto(link);
+      await friend.fill('#join-name', 'Matt');
+      await friend.click('#join-go');
+      await friend.waitForFunction(() => [...document.querySelectorAll('.player strong')].some(s => s.textContent === 'Matt (you)'));
       await friend.waitForSelector('#board svg');
       // One step for whichever page has the move: setup spots, then Roll / End turn
       const step = async page => {

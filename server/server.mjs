@@ -65,6 +65,7 @@ function body(req) {
 // The game API (server/games.mjs does the work):
 //   POST /api/games                 {seats: [{kind: 'person'|'bot', name?}], settings?}: a new game
 //   GET  /api/games/ID?k=KEY        the board and the game as that seat sees it (no key: watching)
+//   POST /api/games/ID/join         {invite, name}: take the next open seat through the invite link
 //   POST /api/games/ID/move         {k, move}: a move as text
 //   GET  /api/games/ID/live?k=KEY   live updates (Server-Sent Events)
 //   POST /api/games/ID/pace         {k, delay?, paused?, step?}: a bots-only game's pace (its host's key)
@@ -80,6 +81,10 @@ async function api(req, res, path, games) {
       const { k, move } = await body(req);
       games.act(id, k, move);
       return json(res, 200, { ok: true });
+    }
+    if (parts[3] === 'join' && req.method === 'POST') {
+      const { invite, name } = await body(req);
+      return json(res, 201, games.join(id, invite, name));
     }
     if (parts[3] === 'live' && req.method === 'GET') return games.listen(id, key, res);
     if (parts[3] === 'pace' && req.method === 'POST') {

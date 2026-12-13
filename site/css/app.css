@@ -383,9 +383,6 @@ a.button.primary { background: var(--sea); color: #fff; font-weight: 600; }
 .project { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; }
 .project span { grid-column: 1; color: var(--muted); font-size: 0.85rem; }
 .project button { grid-column: 2; grid-row: 1 / span 2; }
-.invites { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
-.invites li { display: flex; gap: 6px; align-items: center; }
-.invites input { flex: 1; min-width: 0; font-size: 0.8rem; }
 .log { margin: 0; padding-left: 1.4em; font-size: 0.9rem; max-height: 14em; overflow: auto; }
 .log li.p0::marker { color: var(--p0); } .log li.p1::marker { color: var(--p1); }
 .log li.p2::marker { color: var(--p2); } .log li.p3::marker { color: var(--p3); }
@@ -433,3 +430,18 @@ a.button.primary { background: var(--sea); color: #fff; font-weight: 600; }
 .badge { display: inline-block; font-size: 0.75rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; margin-left: 4px; vertical-align: middle; }
 .badge.ready { background: #2f9a4e; color: #fff; }
 .badge.soon { background: #d8d2c2; color: #1d2228; }
+
+/* One invite link for the game, and the join screen it opens */
+.invite-link { display: flex; gap: 6px; margin: 8px 0 0; }
+.invite-link input { flex: 1; min-width: 0; font-size: 0.85rem; }
+.join { text-align: left; }
+.join h2 { font-size: 1.5rem; text-align: center; }
+.join .game-over-text { text-align: center; }
+.join-players { list-style: none; padding: 0; margin: 0 0 14px; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.join-players li { padding: 3px 10px; border-radius: 999px; border: 2px solid currentColor; font-size: 0.9rem; font-weight: 600; }
+.join-players li.p0 { color: var(--p0); } .join-players li.p1 { color: var(--p1); } .join-players li.p2 { color: var(--p2); }
+.join-players li.p3 { color: var(--p3); } .join-players li.p4 { color: var(--p4); } .join-players li.p5 { color: var(--p5); }
+.join-players li.open-seat { color: var(--muted); border-style: dashed; font-weight: 400; }
+.join-name { display: flex; flex-direction: column; gap: 4px; font-weight: 600; margin: 0 0 6px; }
+.join-name input { padding: 10px 12px; font-size: 1.05rem; font-weight: 400; }
+.player.open-seat strong { color: var(--muted); font-style: italic; font-weight: 500; }
