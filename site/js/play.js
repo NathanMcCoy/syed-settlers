@@ -409,8 +409,7 @@ async function game(gameId) {
   $('invite-share').addEventListener('click', () => {
     navigator.share({ title: 'Syed Settlers', text: 'Join my game of Syed Settlers', url: $('invite-link').value }).catch(() => { /* closed */ });
   });
-  const live = new EventSource(`/api/games/${id}/live?k=${encodeURIComponent(key)}`);
-  live.onmessage = e => render(JSON.parse(e.data));
+  connect();
   $('trade').addEventListener('click', () => {
     if (trade.give !== null && trade.get !== null) send(`trade ${trade.give} ${trade.get}`);
   });
@@ -438,6 +437,31 @@ async function game(gameId) {
   } else {
     showTab(store.get('settlers.tab') || 'build', false);
   }
+}
+
+// Live updates. A server restart or update (a few seconds; games are saved) ends the stream. The browser
+// retries by itself, but not after an error page (Cloudflare's, while the server is down), so this does.
+const RECONNECTING = 'Reconnecting to the game…';
+let retry = 1000;
+function connect() {
+  const live = new EventSource(`/api/games/${id}/live?k=${encodeURIComponent(key)}`);
+  live.onmessage = e => {
+    retry = 1000;
+    if ($('move-error').textContent === RECONNECTING) $('move-error').textContent = '';
+    render(JSON.parse(e.data));
+  };
+  live.onerror = async () => {
+    $('move-error').textContent = RECONNECTING;
+    if (live.readyState !== EventSource.CLOSED) return;   // the browser is already retrying
+    live.close();
+    // Gone for good (removed after a day idle): say so and stop
+    try {
+      const res = await fetch(`/api/games/${id}?k=${encodeURIComponent(key)}`);
+      if (res.status === 404) { $('move-error').textContent = (await res.json()).error; return; }
+    } catch { /* still down */ }
+    setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 15_000);
+  };
 }
 
 // ---------- A bots-only game's pace ----------

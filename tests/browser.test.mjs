@@ -6,6 +6,9 @@ import { test as nodeTest, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { start } from '../server/server.mjs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const server = await start({ port: 0, host: '127.0.0.1', botDelay: 20, offerWait: 300 });
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -330,6 +333,44 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();
+    }
+  });
+
+  // An update restarts the server: games are saved, and an open page reconnects by itself. While the server
+  // is down Cloudflare answers with an error page, after which browsers stop retrying on their own.
+  test(`${name}: a server restart mid-game: the page says it's reconnecting, comes back by itself, and play goes on`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'settlers-restart-'));
+    let own = await start({ port: 0, host: '127.0.0.1', botDelay: 0, dataDir: dir });
+    const port = own.address().port;
+    const { browser, page, errors } = await open(type);
+    try {
+      const { id, key } = await (await fetch(`http://127.0.0.1:${port}/api/games`, { method: 'POST', body: JSON.stringify({ seats: [{ kind: 'person', name: 'Ann' }, { kind: 'bot' }] }) })).json();
+      await page.goto(`http://127.0.0.1:${port}/?g=${id}#k=${key}`);
+      await page.waitForSelector('.target.corner');
+      // Down: the live stream gets an error page, as from Cloudflare
+      let refused = 0;
+      await page.route('**/live?**', route => { refused++; return route.fulfill({ status: 502, body: 'Bad gateway' }); });
+      own.games.stop();
+      await new Promise(r => { own.close(r); own.closeAllConnections(); });
+      await page.waitForFunction(() => document.querySelector('#move-error').textContent.startsWith('Reconnecting'));
+      // Up again on the same folder and port
+      // The browser's own retry must meet the error page (after which only the page's retry brings it back)
+      for (let i = 0; i < 100 && !refused; i++) await page.waitForTimeout(100);
+      assert.ok(refused > 0, 'the stream met the error page');
+      own = await start({ port, host: '127.0.0.1', botDelay: 0, dataDir: dir });
+      await page.unroute('**/live?**');
+      await page.waitForFunction(() => document.querySelector('#move-error').textContent === '', null, { timeout: 20_000 });
+      // The same game: our setup Hut goes down, and the bot answers with its own
+      const before = await page.locator('.building').count();
+      await page.locator('.target.corner').first().click({ force: true });
+      await page.waitForFunction(n => document.querySelectorAll('.building').length > n, before);
+      // The refused stream and the failed reconnects are logged by the browser; nothing else may be
+      assert.deepEqual(errors.filter(e => !/502|Bad Gateway|EventSource|ERR_CONNECTION_REFUSED|Could not connect|Failed to load resource/i.test(e)), []);
+    } finally {
+      await browser.close();
+      own.games.stop();
+      await new Promise(r => { own.close(r); own.closeAllConnections(); });
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

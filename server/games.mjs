@@ -4,9 +4,16 @@
 //
 // A seat is a person or a bot. A person's seat can start open: the game's one invite link lets whoever
 // opens it give a name and take the next open seat (join). Each taken seat has a secret key; the server keeps
-// only its SHA-256, so the keys can't be read back from memory dumps or logs. Games live in memory: a
-// restart ends them (saving games comes later).
+// only its SHA-256, so the keys can't be read back from memory dumps or logs.
+//
+// Saved games: with a data folder (dataDir), each game is written to <id>.json shortly after every change
+// and on shutdown (stop), and every saved game is loaded again at startup, so a restart or an update
+// doesn't end them. A save holds how the game started and every move (engine.moves); loading replays them
+// (engine.restore), which gives exactly the same game. A save the rules no longer allow is renamed
+// <id>.json.failed and kept, not deleted. Without a data folder (the tests, this PC), games stay in memory.
 import { createHash, randomBytes } from 'node:crypto';
+import { readdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync } from 'node:fs';
+import { join as joinPath } from 'node:path';
 
 export const LIMITS = {
   games: 200,              // most games at once; the oldest finished/idle one goes first
@@ -26,8 +33,12 @@ export const PACE = { min: 100, max: 10_000 };
 
 export const BOT_NAMES =['Coral', 'Kelp', 'Pebble', 'Driftwood', 'Heron', 'Lagoon'];
 
-export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_000 : 0, now = () => Date.now() } = {}) {
+// How long after a change a game is written (a busy bots-only game changes up to 10 times a second)
+export const SAVE_DELAY = 500;
+
+export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_000 : 0, now = () => Date.now(), dataDir = null } = {}) {
   const games = new Map();
+  let stopped = false;
 
   function cleanName(name, fallback) {
     const text = String(name ?? '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, LIMITS.nameLength);
@@ -40,6 +51,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
   // open, for whoever comes in through the invite link first.
   // Returns the game's id, the creator's seat and key, keys for named seats, and the invite token (or null).
   function create({ seats, settings = {} }) {
+    restarting();
     if (!Array.isArray(seats) || seats.length < 2 || seats.length > 6) throw new Error('a game has 2 to 6 seats');
     const botsOnly = seats.every(s => s?.kind === 'bot');
     if (seats[0]?.kind !== 'person' && !botsOnly) throw new Error('the first seat is you (or every seat is a bot)');
@@ -53,6 +65,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     const id = newId();
     const seed = newId();
     const engineId = engine.newGame(seed, seats.length, settings);
+    const start = { seed, players: seats.length, settings };
     const bots = [...BOT_NAMES].sort(() => randomBytes(1)[0] - 128);
     const keys = [];
     const table = order.map(({ s, i }, seat) => {
@@ -63,16 +76,18 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
       // A blank name: "Host" for whoever started the game ("You" would read wrong on friends' screens)
       return { kind: 'person', name: cleanName(s.name, i === 0 ? 'Host' : `Friend ${i}`), key: hash(key), from: i };
     });
-    const game = { id, engineId, seats: table, log: [], moves: 0, listeners: new Set(), timer: null, touched: now(), created: now() };
+    const game = { id, engineId, start, seats: table, log: [], moves: 0, listeners: new Set(), timer: null, touched: now(), created: now() };
     // One invite for the open seats; anyone seated can see it while a seat is open (snapshot)
     game.invite = table.some(t => t.open) ? newKey() : null;
     if (botsOnly) {
       const host = newKey();
       Object.assign(game, { botsOnly: true, host: hash(host), delay: botDelay, paused: false });
       games.set(id, game);
+      persist(game);
       return { id, seat: null, key: host, invites: [], invite: null };   // the bots start once someone watches (schedule)
     }
     games.set(id, game);
+    persist(game);
     schedule(game);
     const mine = keys.find(k => k.from === 0);
     return {
@@ -112,6 +127,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
 
   // Through the invite link: a name for the next open seat (in seat order). Returns that seat and its key.
   function join(id, invite, name) {
+    restarting();
     const game = get(id);
     if (!game.invite || typeof invite !== 'string' || hash(invite) !== hash(game.invite)) {
       throw Object.assign(new Error('that invite link is not for this game'), { status: 403 });
@@ -157,6 +173,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
   }
 
   function act(id, key, move) {
+    restarting();
     const game = get(id);
     const seat = seatOf(game, key);
     if (seat === null) throw Object.assign(new Error('that link has no seat in this game'), { status: 403 });
@@ -189,7 +206,67 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
   // Tell every open page, then let bots move if it's their turn
   function changed(game) {
     for (const l of game.listeners) send(l, snapshot(game, l.seat));
+    persist(game);
     schedule(game);
+  }
+
+  // ----- Saved games -----
+  const restarting = () => {
+    if (stopped) throw Object.assign(new Error('the server is restarting: try again in a few seconds'), { status: 503 });
+  };
+  const dirty = new Set();
+  let saveTimer = null;
+  const file = id => joinPath(dataDir, `${id}.json`);
+
+  // Written soon, not at once: many changes in a row are one write
+  function persist(game) {
+    if (!dataDir) return;
+    dirty.add(game);
+    saveTimer ??= setTimeout(flush, SAVE_DELAY);
+  }
+
+  function flush() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    for (const game of dirty) {
+      if (!games.has(game.id)) continue;
+      try {
+        // A whole new file, then renamed over the old one: a crash mid-write never leaves half a save
+        writeFileSync(file(game.id) + '.tmp', JSON.stringify(saved(game)));
+        renameSync(file(game.id) + '.tmp', file(game.id));
+      } catch (e) {
+        console.error(`couldn't save game ${game.id}: ${e.message}`);
+      }
+    }
+    dirty.clear();
+  }
+
+  function saved(game) {
+    const { id, start, seats, log, moves, created, touched, botsOnly, host, delay, paused, invite } = game;
+    return { v: 1, id, start, played: engine.moves(game.engineId), seats, log, moves, created, touched, botsOnly, host, delay, paused, invite };
+  }
+
+  // Every saved game back, as it was (the bots pick up where they were; pages reconnect by themselves)
+  function load() {
+    mkdirSync(dataDir, { recursive: true });
+    for (const name of readdirSync(dataDir)) {
+      if (!/^[A-Za-z0-9]{12}\.json$/.test(name)) continue;
+      const path = joinPath(dataDir, name);
+      try {
+        const s = JSON.parse(readFileSync(path, 'utf8'));
+        if (s.v !== 1) throw new Error(`unknown save version ${s.v}`);
+        const engineId = engine.restore(s.start.seed, s.start.players, s.start.settings, s.played);
+        const game = { ...s, engineId, listeners: new Set(), timer: null };
+        delete game.v;
+        delete game.played;
+        games.set(game.id, game);
+      } catch (e) {
+        console.error(`couldn't load saved game ${name}, kept as ${name}.failed: ${e.message}`);
+        try { renameSync(path, path + '.failed'); } catch { /* left where it is */ }
+      }
+    }
+    prune();
+    for (const game of games.values()) schedule(game);
   }
 
   // What a bot does next, if anything: first answers to an open offer made to bots (one at a time, so
@@ -274,14 +351,24 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     clearTimeout(game.timer);
     engine.free(game.engineId);
     games.delete(game.id);
+    dirty.delete(game);
+    if (dataDir) try { unlinkSync(file(game.id)); } catch { /* never saved */ }
   }
 
+  // Shutting down: nothing more moves, every game is saved, and the pages are let go (they reconnect)
   function stop() {
+    if (stopped) return;
+    stopped = true;
     for (const g of games.values()) {
       clearTimeout(g.timer);
-      for (const l of g.listeners) l.res.end();
+      g.timer = null;
+      if (dataDir) dirty.add(g);
     }
+    if (dataDir) flush();
+    for (const g of games.values()) for (const l of g.listeners) l.res.end();
   }
+
+  if (dataDir) load();
 
   return { create, open, join, act, pace, listen, stop, count: () => games.size, _games: games };
 }

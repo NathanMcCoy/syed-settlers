@@ -111,10 +111,11 @@ export function handle(req, res, games) {
 
 // Starts listening; port 0 picks a free one (the tests do). Resolves with the http.Server.
 // botDelay: milliseconds between bot moves (the tests use 0). offerWait: how long a bot's trade offer
-// waits for people's answers (default 20 s; 0 with no bot delay).
-export async function start({ port = 3000, host = '0.0.0.0', botDelay = 700, offerWait } = {}) {
+// waits for people's answers (default 20 s; 0 with no bot delay). dataDir: where games are saved, so a
+// restart keeps them (games.mjs); none: games live in memory only.
+export async function start({ port = 3000, host = '0.0.0.0', botDelay = 700, offerWait, dataDir = null } = {}) {
   const engine = await loadEngine(await readFile(join(SITE, 'js', 'settlers.wasm')));
-  const games = makeGames(engine, { botDelay, ...(offerWait === undefined ? {} : { offerWait }) });
+  const games = makeGames(engine, { botDelay, dataDir, ...(offerWait === undefined ? {} : { offerWait }) });
   const server = createServer((req, res) => {
     Promise.resolve(handle(req, res, games)).catch(() => { if (!res.headersSent) send(res, 500, 'text/plain', 'Something went wrong'); });
   });
@@ -128,9 +129,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === normalize(process.argv
   const flag = process.argv.indexOf('--port');
   const port = flag > 0 ? Number(process.argv[flag + 1]) : Number(process.env.PORT) || 3000;
   const host = flag > 0 ? '127.0.0.1' : '0.0.0.0';   // on this PC, only this PC; in the container, its own network
-  const server = await start({ port, host });
+  // DATA_DIR (the container's /data): saved games
+  const server = await start({ port, host, dataDir: process.env.DATA_DIR || null });
   console.log(`Syed Settlers on http://${host === '0.0.0.0' ? 'localhost' : host}:${server.address().port}/`);
-  const stop = () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); };
+  // Save every game first (live connections would otherwise hold close() open until the 5 s exit)
+  const stop = () => {
+    server.games.stop();
+    server.close(() => process.exit(0));
+    server.closeAllConnections();
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }

@@ -2,7 +2,8 @@
 # (.github/workflows/publish.yml); the server only downloads the finished image.
 #
 # How the server runs it: as user 568 (not root), read-only files, little memory, plain HTTP on PORT
-# (3000) behind Cloudflare's HTTPS. The engine is the committed site/js/settlers.wasm, so the image
+# (3000) behind Cloudflare's HTTPS. Saved games go in DATA_DIR when the compose file sets it (a folder
+# mounted at /data): then a restart or update keeps every game. The engine is the committed site/js/settlers.wasm, so the image
 # needs no Rust.
 FROM node:24-alpine
 

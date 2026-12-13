@@ -12,6 +12,9 @@
 //   game_board(id) -> length: what never changes (protocol.rs board_json)
 //   game_view(id, seat) -> length: the game as that seat sees it (255: a watcher)
 //   game_act(id, seat, where, n) -> length: a move as text (protocol.rs) by that seat; "ok" or "error <why>"
+//   game_moves(id) -> length: every move so far, one "<seat> <move>" a line (how a saved game is kept)
+//   game_restore(where, n) -> length: game_new's input, a line "--", then game_moves' lines: the same game
+//     rebuilt move by move; answers its number, or "error <why>" (a move the rules no longer allow)
 //   game_bot(id) -> length: the bot for the seat to act makes its move; answers the move's text
 //   game_bot_answer(id, seat) -> length: that seat's bot answers an open offer ("answer S yes|no"), or "none"
 //   game_free(id): forget the game
@@ -59,26 +62,68 @@ fn answer_result(r: Result<String, String>) -> usize {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn game_new(p: *const u8, n: usize) -> usize {
     answer_result((|| {
-        let input = text(p, n)?;
-        let mut parts = input.splitn(3, '\n');
-        let seed = parts.next().unwrap_or("");
-        let players: usize = parts.next().and_then(|x| x.trim().parse().ok()).ok_or("expected the number of players")?;
-        // That many players' defaults (5-6: the large island), then the game's own settings
-        let settings = Settings::parse_for(parts.next().unwrap_or(""), players)?;
-        if players < settings.players_min as usize || players > settings.players_max as usize {
-            return Err(format!("{players} players isn't allowed ({}-{})", settings.players_min, settings.players_max));
-        }
-        let island = generate(&settings, seed)?;
-        let mut dice = Rng::from_text(&format!("dice:{seed}"));
-        let seed = dice.next_u32();
-        let game = Game::new(&island, &settings, players, seed);
-        let bots = (0..players).map(|_| Greedy::new(dice.next_u32())).collect();
+        let live = start(text(p, n)?)?;
         GAMES.with(|g| {
             let mut g = g.borrow_mut();
-            g.push(Some(Live { island, game, bots, seed, moves: Vec::new() }));
+            g.push(Some(live));
             Ok((g.len() - 1).to_string())
         })
     })())
+}
+
+// A new game from "<seed>\n<players>\n<settings text>" (game_new's input)
+fn start(input: &str) -> Result<Live, String> {
+    let mut parts = input.splitn(3, '\n');
+    let seed = parts.next().unwrap_or("");
+    let players: usize = parts.next().and_then(|x| x.trim().parse().ok()).ok_or("expected the number of players")?;
+    // That many players' defaults (5-6: the large island), then the game's own settings
+    let settings = Settings::parse_for(parts.next().unwrap_or(""), players)?;
+    if players < settings.players_min as usize || players > settings.players_max as usize {
+        return Err(format!("{players} players isn't allowed ({}-{})", settings.players_min, settings.players_max));
+    }
+    let island = generate(&settings, seed)?;
+    let mut dice = Rng::from_text(&format!("dice:{seed}"));
+    let seed = dice.next_u32();
+    let game = Game::new(&island, &settings, players, seed);
+    let bots = (0..players).map(|_| Greedy::new(dice.next_u32())).collect();
+    Ok(Live { island, game, bots, seed, moves: Vec::new() })
+}
+
+/// # Safety
+/// `p` must point to `n` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_restore(p: *const u8, n: usize) -> usize {
+    answer_result((|| {
+        let input = text(p, n)?;
+        let (head, moves) = input.split_once("\n--\n").map_or((input, ""), |(h, m)| (h, m));
+        let mut live = start(head)?;
+        for (i, line) in moves.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+            let (seat, text) = line.split_once(' ').ok_or_else(|| format!("move {}: expected \"<seat> <move>\"", i + 1))?;
+            let seat: u8 = seat.parse().map_err(|_| format!("move {}: bad seat", i + 1))?;
+            let a = parse_action(text)?;
+            // People's moves were checked (game_act); a bot's was picked from the legal list and
+            // applied unchecked (game_bot), so it's replayed the same way
+            if live.game.apply_as(seat, a).is_err() {
+                let mut list = Vec::new();
+                live.game.legal(&mut list);
+                if live.game.to_act() != seat || !list.contains(&a) {
+                    return Err(format!("move {} ({text} by seat {seat}) isn't allowed any more", i + 1));
+                }
+                live.game.apply_unchecked(a);
+            }
+            live.moves.push((seat, a));
+        }
+        GAMES.with(|g| {
+            let mut g = g.borrow_mut();
+            g.push(Some(live));
+            Ok((g.len() - 1).to_string())
+        })
+    })())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn game_moves(id: u32) -> usize {
+    answer_result(with_game(id, |l| l.moves.iter().map(|&(s, a)| format!("{s} {}\n", action_text(a))).collect::<String>()))
 }
 
 #[unsafe(no_mangle)]
