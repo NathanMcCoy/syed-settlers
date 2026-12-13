@@ -1,6 +1,6 @@
 // The pages in real browsers: WebKit (Safari's engine, as on iPhones) and Chromium (Android, desktop).
-// A person plays against bots only by clicking what the page lights up; a friend's link opens their
-// own seat; nothing logs an error (including the security policy refusing something); phones don't
+// A person plays against bots only by clicking what the page lights up; the invite link gives each friend
+// a seat; nothing logs an error (including the security policy refusing something); phones don't
 // scroll sideways.
 import { test as nodeTest, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -139,7 +139,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     try {
       await page.goto(base + '/');
       await page.fill('input[name="name"]', 'Tester');
-      await page.check('input[name="sea"][value="1"]');
+      await page.click('[data-game="sea"]');   // New Shores is picked first
       await page.click('button[type="submit"]');
       await page.waitForSelector('#board svg');
       assert.ok(await page.locator('polygon.t-gold').count() >= 2, 'gold fields');
@@ -288,24 +288,45 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     });
   }
 
-  test(`${name}: a friend's link opens their own seat and the key leaves the address`, async () => {
+  test(`${name}: one invite link: each friend who opens it types a name and takes an open seat; once full, others watch`, async () => {
     const { browser, page, errors } = await open(type);
     try {
       await page.goto(base + '/');
+      await page.fill('input[name="name"]', 'Ann');
       await page.click('[data-seat="1"][data-kind="person"]');
-      await page.fill('input[name="name1"]', 'Matt');
+      await page.click('[data-seat="2"][data-kind="person"]');
       await page.click('button[type="submit"]');
-      await page.waitForSelector('#invites input');
-      const link = await page.inputValue('#invites input');
-      assert.match(link, /\/\?g=[A-Za-z0-9]{12}#k=/);
-      const friend = await (await browser.newContext()).newPage();
-      friend.on('pageerror', e => errors.push(e.message));
-      await friend.goto(link);
-      await friend.waitForSelector('.player strong');
-      await friend.waitForFunction(() => [...document.querySelectorAll('.player strong')].some(s => s.textContent === 'Matt (you)'));
-      assert.ok(!friend.url().includes('#k='), 'the key is stored, not left in the address');
-      // The host sees Matt as online once his page is open
-      await page.waitForFunction(() => ![...document.querySelectorAll('.player')].some(p => p.textContent.includes('Matt') && p.textContent.includes('away')));
+      await page.waitForSelector('#invite-link');
+      assert.equal(await page.locator('.player.open-seat').count(), 2, 'two open seats');
+      const link = await page.inputValue('#invite-link');
+      assert.match(link, /\/\?g=[A-Za-z0-9]{12}#join=/);
+      // Two friends, the same link
+      const join = async name => {
+        const friend = await (await browser.newContext()).newPage();
+        friend.on('pageerror', e => errors.push(e.message));
+        await friend.goto(link);
+        await friend.locator('#join[open]').waitFor();
+        assert.ok(!friend.url().includes('#join='), 'the invite leaves the address');
+        await friend.fill('#join-name', name);
+        await friend.click('#join-go');
+        await friend.waitForFunction(n => [...document.querySelectorAll('.player strong')].some(s => s.textContent === `${n} (you)`), name);
+        return friend;
+      };
+      const matt = await join('Matt');
+      await page.waitForFunction(() => document.querySelectorAll('.player.open-seat').length === 1);
+      await join('Todd');
+      // Full: the host's Invite tab goes, both friends show as online, and a latecomer can only watch
+      await page.waitForSelector('#tab-invite[hidden]', { state: 'attached' });
+      await page.waitForFunction(() => ['Matt', 'Todd'].every(n => [...document.querySelectorAll('.player')].some(p => p.textContent.includes(n) && !p.textContent.includes('away'))));
+      assert.equal(await matt.locator('#tab-invite').isHidden(), true);
+      const late = await (await browser.newContext()).newPage();
+      late.on('pageerror', e => errors.push(e.message));
+      await late.goto(link);
+      await late.locator('#join[open]').waitFor();
+      assert.equal(await late.textContent('#join-title'), 'This game is full');
+      await late.click('#join-watch');
+      await late.locator('#join[open]').waitFor({ state: 'detached' }).catch(() => {});
+      assert.equal(await late.locator('#join').evaluate(d => d.open), false);
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();
@@ -319,7 +340,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       try {
         if (still) await page.emulateMedia({ reducedMotion: 'reduce' });
         await page.goto(base + '/');
-        await page.click('[data-seat="2"][data-kind=""]');   // you and one bot
+        await page.click('[data-remove="2"]');   // you and one bot
         await page.click('button[type="submit"]');
         await page.waitForSelector('#board svg');
         // Through setup by clicking, to the first time it's ours to roll
@@ -542,7 +563,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     const { browser, page, errors } = await open(type);
     try {
       await page.goto(base + '/');
-      await page.click('[data-seat="2"][data-kind=""]');   // you and one bot
+      await page.click('[data-remove="2"]');   // you and one bot
       await page.click('button[type="submit"]');
       await page.waitForSelector('#board svg');
       // Play by clicking (setup, rolls, squall, ends) until it's our main turn with cards
@@ -621,6 +642,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     const { browser, page } = await open(type);
     try {
       await page.goto(base + '/');
+      await page.click('#more-options');
       await page.check('input[name="faceUp"]');
       await page.click('button[type="submit"]');
       await page.waitForSelector('#shop .project-item');
@@ -669,14 +691,16 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       await host.goto(base + '/');
       await host.fill('input[name="name"]', 'Ann');
       await host.click('[data-seat="1"][data-kind="person"]');
-      await host.fill('input[name="name1"]', 'Matt');
-      await host.click('[data-seat="2"][data-kind=""]');
+      await host.click('[data-remove="2"]');
       await host.click('button[type="submit"]');
-      await host.waitForSelector('#invites input');
-      const link = await host.inputValue('#invites input');
+      await host.waitForSelector('#invite-link');
+      const link = await host.inputValue('#invite-link');
       const friend = await (await browser.newContext({ viewport: { width: 1200, height: 900 } })).newPage();
       friend.on('pageerror', e => errors.push(e.message));
       await friend.goto(link);
+      await friend.fill('#join-name', 'Matt');
+      await friend.click('#join-go');
+      await friend.waitForFunction(() => [...document.querySelectorAll('.player strong')].some(s => s.textContent === 'Matt (you)'));
       await friend.waitForSelector('#board svg');
       // One step for whichever page has the move: setup spots, then Roll / End turn
       const step = async page => {
@@ -744,7 +768,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     const { browser, page, errors } = await open(type);
     try {
       await page.goto(base + '/');
-      await page.check('input[name="botsOnly"]');
+      await page.click('[data-mode="watch"]');
       assert.ok(await page.locator('#name-row').isHidden(), 'no name to give');
       assert.equal(await page.locator('#seat-rows button[data-kind="person"]:visible').count(), 0, 'no Friend seats');
       await page.click('button[type="submit"]');
@@ -786,10 +810,59 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  test(`${name}: New game greys out what can't be combined, follows the game's target, and starts what the summary says`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      await page.goto(base + '/');
+      const summary = () => page.textContent('#summary');
+      assert.equal(await summary(), 'You + 2 bots · Classic · 10 Renown to win');
+      // Two-player rules only for exactly 2 players
+      await page.click('#more-options');
+      assert.equal(await page.isDisabled('input[name="two"]'), true, 'not with 3 players');
+      await page.click('[data-remove="2"]');
+      assert.equal(await page.isDisabled('input[name="two"]'), false, 'with 2 players');
+      assert.equal(await page.isDisabled('[data-remove="1"]'), true, 'the last other seat stays');
+      // At most 6 players
+      for (let i = 0; i < 4; i++) await page.click('#add-bot');
+      assert.equal(await page.isDisabled('#add-bot'), true);
+      assert.equal(await page.isDisabled('#add-friend'), true);
+      // Exploration: on its own, no markets, its own target
+      await page.click('[data-game="explore"]');
+      assert.equal(await page.isDisabled('input[name="city"]'), true, 'no city expansion with exploration');
+      assert.equal(await page.isDisabled('input[name="ports"]'), true, 'no Strongest Ports without markets');
+      assert.match(await summary(), /Exploration: Land Ho! · 8 Renown to win$/);
+      // The Pirate Islands can't take the city expansion; New Shores can, and its target goes up by 2
+      await page.click('[data-game="sea"]');
+      await page.click('[data-sea="7"]');
+      assert.equal(await page.isDisabled('input[name="city"]'), true, 'not with the Pirate Islands');
+      await page.click('[data-sea="1"]');
+      await page.check('input[name="city"]');
+      assert.equal(await page.inputValue('#win'), '16');
+      assert.equal(await page.isDisabled('input[name="events"]'), true, 'no event cards with the city expansion');
+      // Just watch: your seat becomes a bot too, and it says so
+      await page.click('[data-mode="watch"]');
+      assert.ok(await page.locator('#watch-row').isVisible(), 'the bot in your place is listed');
+      assert.equal(await summary(), '6 bots · Sea: New Shores with cities · 16 Renown to win');
+      assert.equal(await page.textContent('button[type="submit"]'), 'Start watching');
+      await page.click('[data-mode="play"]');
+      // Back to 3 players, and start: the game is the sea with cities
+      for (let i = 0; i < 3; i++) await page.click('[data-remove="2"]');
+      assert.equal(await summary(), 'You + 2 bots · Sea: New Shores with cities · 16 Renown to win');
+      await page.click('button[type="submit"]');
+      await page.waitForSelector('#board svg');
+      assert.equal(await page.locator('#tab-city').isHidden(), false, 'the City tab');
+      assert.equal(await page.locator('#shop [data-build="ship"]').count(), 1, 'ships');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: the hand limit, round limit and project visibility set on the New game screen are the game's`, async () => {
     const { browser, page, errors } = await open(type);
     try {
       await page.goto(base + '/');
+      await page.click('#more-options');
       await page.fill('input[name="over"]', '9');
       await page.fill('input[name="rounds"]', '15');
       assert.equal(await page.isChecked('input[name="faceUp"]'), false, 'projects are hidden unless you choose face up');

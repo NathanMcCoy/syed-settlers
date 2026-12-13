@@ -2,7 +2,8 @@
 // dice and the cards, and bots keep playing whoever is connected. The engine (settlers.wasm) decides
 // what's legal; this file handles seats, links, bots' pace and live updates.
 //
-// A seat is a person or a bot. Each person's seat has a secret key (in their link); the server keeps
+// A seat is a person or a bot. A person's seat can start open: the game's one invite link lets whoever
+// opens it give a name and take the next open seat (join). Each taken seat has a secret key; the server keeps
 // only its SHA-256, so the keys can't be read back from memory dumps or logs. Games live in memory: a
 // restart ends them (saving games comes later).
 import { createHash, randomBytes } from 'node:crypto';
@@ -35,7 +36,9 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
 
   // seats: [{ kind: 'person' | 'bot', name? }], the first being whoever creates the game, or every
   // seat a bot (bots only: whoever creates it watches, and holds the host key that sets the pace).
-  // Returns the game's id, the creator's seat and key, and keys for the other people's seats.
+  // Another person's seat with a name is kept for them (its own link, in invites); without a name it's
+  // open, for whoever comes in through the invite link first.
+  // Returns the game's id, the creator's seat and key, keys for named seats, and the invite token (or null).
   function create({ seats, settings = {} }) {
     if (!Array.isArray(seats) || seats.length < 2 || seats.length > 6) throw new Error('a game has 2 to 6 seats');
     const botsOnly = seats.every(s => s?.kind === 'bot');
@@ -54,17 +57,20 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     const keys = [];
     const table = order.map(({ s, i }, seat) => {
       if (s.kind === 'bot') return { kind: 'bot', name: bots.pop(), key: null, from: i };
+      if (i !== 0 && !cleanName(s.name, '')) return { kind: 'person', open: true, name: 'Open seat', key: null, from: i };
       const key = newKey();
       keys.push({ from: i, seat, key });
       // A blank name: "Host" for whoever started the game ("You" would read wrong on friends' screens)
       return { kind: 'person', name: cleanName(s.name, i === 0 ? 'Host' : `Friend ${i}`), key: hash(key), from: i };
     });
     const game = { id, engineId, seats: table, log: [], moves: 0, listeners: new Set(), timer: null, touched: now(), created: now() };
+    // One invite for the open seats; anyone seated can see it while a seat is open (snapshot)
+    game.invite = table.some(t => t.open) ? newKey() : null;
     if (botsOnly) {
       const host = newKey();
       Object.assign(game, { botsOnly: true, host: hash(host), delay: botDelay, paused: false });
       games.set(id, game);
-      return { id, seat: null, key: host, invites: [] };   // the bots start once someone watches (schedule)
+      return { id, seat: null, key: host, invites: [], invite: null };   // the bots start once someone watches (schedule)
     }
     games.set(id, game);
     schedule(game);
@@ -74,6 +80,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
       seat: mine.seat,
       key: mine.key,
       invites: keys.filter(k => k.from !== 0).map(({ seat, key }) => ({ seat, name: table[seat].name, key })),
+      invite: game.invite,
     };
   }
 
@@ -92,13 +99,34 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
   }
 
   function seatsPublic(game) {
-    return game.seats.map(s => ({ kind: s.kind, name: s.name, online: s.kind === 'bot' || [...game.listeners].some(l => l.seat === game.seats.indexOf(s)) }));
+    return game.seats.map(s => ({ kind: s.kind, name: s.name, open: !!s.open, online: s.kind === 'bot' || [...game.listeners].some(l => l.seat === game.seats.indexOf(s)) }));
   }
 
   // Everything a page needs about a game, from one seat's point of view (a bots-only game: its pace too)
   function snapshot(game, seat) {
     const pace = game.botsOnly ? { delay: game.delay, paused: game.paused } : undefined;
-    return { id: game.id, seats: seatsPublic(game), view: engine.view(game.engineId, seat), log: game.log, pace };
+    // The invite link, for the players (not watchers) while a seat is open
+    const invite = seat !== null && game.seats.some(s => s.open) ? game.invite : undefined;
+    return { id: game.id, seats: seatsPublic(game), view: engine.view(game.engineId, seat), log: game.log, pace, invite };
+  }
+
+  // Through the invite link: a name for the next open seat (in seat order). Returns that seat and its key.
+  function join(id, invite, name) {
+    const game = get(id);
+    if (!game.invite || typeof invite !== 'string' || hash(invite) !== hash(game.invite)) {
+      throw Object.assign(new Error('that invite link is not for this game'), { status: 403 });
+    }
+    const seat = game.seats.findIndex(s => s.open);
+    if (seat < 0) throw Object.assign(new Error('every seat is taken'), { status: 409 });
+    let clean = cleanName(name, `Friend ${seat + 1}`);
+    // Two players with one name would be confusing: the second gets a number
+    const taken = new Set(game.seats.filter(s => !s.open).map(s => s.name.toLowerCase()));
+    for (let n = 2; taken.has(clean.toLowerCase()); n++) clean = `${cleanName(name, 'Friend').slice(0, LIMITS.nameLength - 3)} ${n}`;
+    const key = newKey();
+    Object.assign(game.seats[seat], { open: false, name: clean, key: hash(key) });
+    game.touched = now();
+    changed(game);
+    return { seat, key, name: clean };
   }
 
   const isHost = (game, key) => !!(game.host && key && hash(String(key)) === game.host);
@@ -255,5 +283,5 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     }
   }
 
-  return { create, open, act, pace, listen, stop, count: () => games.size, _games: games };
+  return { create, open, join, act, pace, listen, stop, count: () => games.size, _games: games };
 }
