@@ -1,7 +1,7 @@
 /* Plain and functional for now: illustrations come later. */
 :root {
   --bg: #f6f4ef; --text: #1d2228; --muted: #5b6470; --line: #c9c4b8; --panel: #fffdf8;
-  --forest: #3f7d3a; --quarry: #8d929b; --fields: #e2c35a; --mine: #b8693e; --paddy: #7cc4b4;
+  --forest: #3f7d3a; --quarry: #8d929b; --fields: #e2c35a; --mine: #b8693e; --paddy: #84bd62;
   --dunes: #e9dcb6; --sea: #3d7fbf; --strong: #b3261e; --gold: #e2b93b;
 }
 @media (prefers-color-scheme: dark) {
