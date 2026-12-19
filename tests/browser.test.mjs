@@ -108,7 +108,16 @@ for (const [name, type] of Object.entries(BROWSERS)) {
         else if (await page.locator('.target.edge').count()) { await page.locator('.target.edge').first().click({ force: true }); clicks.edge++; }
         else if (await page.locator('.target.hex-target').count()) { await page.locator('.target.hex-target').first().click({ force: true }); clicks.hex++; }
         else if (await page.locator('#choices button', { hasText: 'Roll' }).count()) { await page.locator('#choices button', { hasText: 'Roll' }).click(); clicks.roll++; }
-        else if (clicks.trade < 2 && await page.locator('#trade-box:not([hidden]) #trade').count()) { await page.click('[data-tab="trade"]'); await page.click('#trade'); clicks.trade++; }
+        else if (clicks.trade < 2 && await page.locator('#trade-box:not([hidden]) #trade').count()) {
+          // The bank, in the trade window: it shows the swap, and closes once it's done
+          await page.click('[data-tab="trade"]');
+          await page.locator('#trade-panes [data-pick="bank"]').click();
+          assert.deepEqual(await page.locator('#bank-swap .swap-label').allTextContents(), ['You give', 'You get']);
+          assert.equal(await page.locator('#bank-swap .get .tile b').textContent(), '1');
+          await page.click('#trade');
+          await page.locator('#trade-window').waitFor({ state: 'hidden' });
+          clicks.trade++;
+        }
         else if (await page.locator('#choices button', { hasText: 'End turn' }).count()) { await page.locator('#choices button', { hasText: 'End turn' }).click(); clicks.end++; }
         else if (await page.locator('#choices button').count()) { await page.locator('#choices button').first().click(); clicks.other++; }
         // Each click is a move the server accepted: the log changes
@@ -495,6 +504,15 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       assert.equal((await view(key)).phase, 'preRoll', 'our turn, before the roll');
       await page.goto(`${fastBase}/?g=${id}#k=${key}`);
       await page.waitForSelector('#board svg');
+      // Rolling is asked for in the middle of the screen; put away, the button is in the turn bar
+      const ask = page.locator('#ask');
+      await ask.locator('#choices button', { hasText: 'Roll' }).waitFor();
+      await page.waitForTimeout(300);   // (it grows as it appears)
+      const at = await ask.boundingBox();
+      assert.ok(Math.abs(at.x + at.width / 2 - 600) < 12 && Math.abs(at.y + at.height / 2 - 450) < 2, `centred (${JSON.stringify(at)})`);
+      await page.click('#ask-away');
+      await ask.waitFor({ state: 'hidden' });
+      assert.ok(await page.locator('#turnbar #choices button', { hasText: 'Roll' }).isVisible());
       await page.locator('#choices button', { hasText: 'Roll' }).click();
       await page.waitForFunction(() => /^You rolled \d+/.test(document.querySelector('#toast').textContent) && !document.querySelector('#toast').hidden);
       await page.waitForTimeout(4500);
@@ -658,12 +676,14 @@ for (const [name, type] of Object.entries(BROWSERS)) {
         assert.equal(await page.locator('.target').count(), 0);
       }
 
-      // An offer: one card we hold for one of another resource, in the Trade tab
+      // An offer: one card we hold for one of another resource, in the trade window
       await page.click('[data-tab="trade"]');
       await page.waitForSelector('#deal-box:not([hidden])');
       const giveIndex = await page.evaluate(() => [...document.querySelectorAll('#deal-give .stepper')].findIndex(s => !s.querySelector('button:last-child').disabled));
       await page.locator('#deal-give .stepper').nth(giveIndex).locator('button').last().click();
       await page.locator('#deal-get .stepper').nth((giveIndex + 1) % 5).locator('button').last().click();
+      assert.equal(await page.locator('#deal-give-cards .tile').count(), 1, 'what you give, as a card');
+      assert.equal(await page.locator('#deal-get-cards .tile').count(), 1, 'what you get, as a card');
       await page.click('#make-offer');
       await page.waitForSelector('#offer-box:not([hidden])');
       await page.waitForFunction(() => !document.querySelector('#offer-answers').textContent.includes('thinking'), null, { timeout: 5000 });
@@ -780,8 +800,15 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       await host.locator('#deal-get .stepper').nth((gi + 1) % 5).locator('button').last().click();
       await host.click('#make-offer');
 
-      // Matt's Trade tab opens by itself; he counters: asks for the same card, gives one he has
-      await friend.waitForSelector('#offer-box:not([hidden])');
+      // The trade window opens by itself in the middle of Matt's screen, from his side: he'd get Ann's card.
+      // He counters: asks for the same card, gives one he has
+      await friend.waitForSelector('#trade-window[open] #offer-box:not([hidden])');
+      const names = ['Timber', 'Stone', 'Grain', 'Copper', 'Fish'];
+      assert.equal(await friend.locator('#offer-swap .get .tile span').textContent(), names[gi]);
+      assert.equal(await friend.locator('#offer-swap .give .tile span').textContent(), names[(gi + 1) % 5]);
+      // Closed without answering, the turn bar leads back to it
+      await friend.click('#trade-close');
+      await friend.locator('#choices button', { hasText: 'See the trade offer' }).click();
       await friend.locator('#offer-buttons button', { hasText: 'Counter' }).click();
       await friend.waitForSelector('#counter-box:not([hidden])');
       // Clear what he'd give, then give one card he holds that isn't what he'd get
@@ -798,6 +825,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       assert.match(await host.textContent('#offer-answers'), /Matt counters: you give/);
       await host.click('#offer-buttons button:has-text("Take Matt\'s counter")');
       await host.waitForSelector('#offer-box[hidden]', { state: 'attached' });
+      for (const p of [host, friend]) await p.locator('#trade-window').waitFor({ state: 'hidden' });
       await friend.waitForFunction(() => document.querySelector('#log').textContent.includes('took your counter-offer'));
       assert.deepEqual(errors, []);
     } finally {

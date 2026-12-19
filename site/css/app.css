@@ -316,6 +316,8 @@ a.button.primary { background: var(--sea); color: #fff; font-weight: 600; }
 .tabs [role="tab"] { border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; background: none; padding: 6px 12px; color: var(--muted); position: relative; }
 .tabs [role="tab"][aria-selected="true"] { border-color: var(--line); background: var(--panel); color: var(--text); font-weight: 600; margin-bottom: -1px; }
 .badge { display: inline-block; min-width: 1.2em; padding: 0 4px; border-radius: 9px; background: var(--strong); color: #fff; font-size: 0.75rem; font-weight: 700; }
+/* Trade opens a window, so it's a button beside the tabs */
+.tabs .tab-window { padding: 4px 12px; margin: 0 4px 4px; align-self: center; background: var(--sea); color: #fff; border-color: transparent; font-weight: 600; }
 .tab-panel { border-top-left-radius: 0; border-top: none; }
 .tab-panel > div + div { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
 .dot { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
@@ -358,8 +360,63 @@ a.button.primary { background: var(--sea); color: #fff; font-weight: 600; }
 .chip.r2 { background: var(--fields); } .chip.r3 { background: var(--mine); color: #fff; } .chip.r4 { background: var(--paddy); }
 .chip.short { opacity: 0.35; }
 
+/* A question in the middle of the screen (play.js placeChoices); never modal */
+.ask { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 20; width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 20px 24px 14px; text-align: center; border: 3px solid #ffd400; border-radius: 18px; background: var(--panel); box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55); animation: ask-in 0.2s ease-out; }
+.ask h2 { margin: 0; font-size: 1.8rem; }
+.ask p { margin: 4px 0 16px; }
+.ask .choices { justify-content: center; gap: 10px; margin: 0; }
+.ask .choices > button { min-height: 50px; padding: 10px 18px; font-size: 1.1rem; font-weight: 600; border-width: 2px; border-radius: 10px; }
+.ask .choices > button.primary { flex: 1 1 100%; min-height: 64px; font-size: 1.45rem; }
+.ask .ask-away { margin-top: 14px; border: none; background: none; color: var(--muted); text-decoration: underline; }
+@keyframes ask-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.85); } }
+/* Your move: the turn bar stands out, and its main button is hard to miss */
+.ask .choices .primary, .turnbar .choices .primary { background: #ffd400; color: #1d2228; border-color: #b39500; }
+.turnbar { min-height: 66px; border-width: 2px; }
+body[data-my-turn="true"] .turnbar, body[data-offered="true"] .turnbar { border-color: #ffd400; background: color-mix(in srgb, #ffd400 14%, var(--panel)); }
+body[data-my-turn="true"] .turnbar .status, body[data-offered="true"] .turnbar .status { font-size: 1.1rem; }
+.turnbar .choices { align-items: center; }
+.turnbar .choices > button { min-height: 40px; font-weight: 600; }
+.turnbar .choices > button.primary { min-height: 46px; padding: 8px 22px; font-size: 1.15rem; border-width: 2px; }
+/* Phones: the bar's buttons stay at the bottom of the screen, also while you're down at your hand and the shop */
+@media (max-width: 820px) {
+  .turnbar .choices:not(:empty) { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; justify-content: flex-end; max-height: 40vh; overflow: auto; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)) 52px; background: var(--panel); border-top: 2px solid #ffd400; box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.3); }
+  body.in-game { padding-bottom: 84px; }
+}
+
+/* The trade window: what you give, what you get */
+.trade-window { width: min(640px, calc(100vw - 20px)); max-height: calc(100dvh - 24px); padding: 0; overflow: auto; border: 3px solid #ffd400; border-radius: 18px; background: var(--panel); color: var(--text); box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55); }
+.trade-window::backdrop { background: rgba(10, 12, 15, 0.55); }
+.trade-window[open] { animation: over-in 0.2s ease-out; }
+.trade-inner { padding: 16px 20px; }
+.trade-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.trade-head h2 { margin: 0; font-size: 1.5rem; }
+.trade-window .error:empty { display: none; }
+.trade-window #trade-panes { margin-bottom: 12px; }
+.trade-window [data-pane] { display: none; }
+.trade-window[data-show="offer"] [data-pane="offer"], .trade-window[data-show="players"] [data-pane="players"],
+.trade-window[data-show="bank"] [data-pane="bank"], .trade-window[data-show="coins"] [data-pane="coins"] { display: block; }
+.trade-window .choices button, .trade-window #trade, .trade-window #make-offer { min-height: 46px; padding: 8px 18px; font-size: 1.05rem; font-weight: 600; }
+.trade-window h3 { margin: 0 0 8px; }
+.swap { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: stretch; margin: 8px 0 12px; }
+.swap-side { padding: 10px; border-radius: 12px; border: 2px solid; }
+.swap-side.give { border-color: #d23c32; background: color-mix(in srgb, #d23c32 10%, var(--panel)); }
+.swap-side.get { border-color: #2f9a4e; background: color-mix(in srgb, #2f9a4e 12%, var(--panel)); }
+.swap-label { margin: 0 0 8px; font-weight: 700; text-align: center; }
+.swap-arrow { align-self: center; font-size: 1.8rem; color: var(--muted); }
+.swap-cards { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; min-height: 66px; }
+.tile { display: inline-flex; flex-direction: column; align-items: center; min-width: 62px; padding: 6px 8px; font-size: 0.8rem; }
+.tile b { font-size: 1.7rem; line-height: 1.1; }
+.compose .steppers { justify-content: center; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.answers .swap { margin: 6px 0; }
+.answers .swap-cards { min-height: 0; }
+@media (max-width: 560px) {
+  .trade-inner { padding: 12px; }
+  .swap.compose { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .swap.compose .swap-arrow { justify-self: center; transform: rotate(90deg); line-height: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .ask, .trade-window[open] { animation: none; } }
+
 /* Trading with players */
-.offer { border-color: #ffd400; }
 .answers { list-style: none; padding: 0; margin: 4px 0 8px; font-size: 0.9rem; }
 .answers li.p0::before, .answers li.p1::before, .answers li.p2::before, .answers li.p3::before, .answers li.p4::before, .answers li.p5::before { content: "● "; }
 .answers li.p0::before { color: var(--p0); } .answers li.p1::before { color: var(--p1); }
