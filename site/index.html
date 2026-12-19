@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Syed Settlers</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/css/app.css">
   <!-- The bug button (only in browsers that opened the site with ?bugs=on): a picture and a note,
        sent through bugs.pacificfish.ca to the admin site's Bug reports. Same file as the admin site's bugreport.js. -->
@@ -134,7 +137,7 @@
 
           <div class="tabs" role="tablist" aria-label="Actions">
             <button type="button" role="tab" id="tab-build" data-tab="build" aria-controls="panel-build">Build</button>
-            <button type="button" role="tab" id="tab-trade" data-tab="trade" aria-controls="panel-trade">Trade <span id="trade-badge" class="badge" hidden>!</span></button>
+            <button type="button" id="tab-trade" class="tab-window" data-tab="trade" aria-haspopup="dialog">Trade <span id="trade-badge" class="badge" hidden>!</span></button>
             <button type="button" role="tab" id="tab-projects" data-tab="projects" aria-controls="panel-projects">Projects</button>
             <button type="button" role="tab" id="tab-city" data-tab="city" aria-controls="panel-city" hidden>City</button>
             <button type="button" role="tab" id="tab-log" data-tab="log" aria-controls="panel-log">Log</button>
@@ -143,52 +146,6 @@
 
           <div id="panel-build" class="panel tab-panel" role="tabpanel" aria-labelledby="tab-build">
             <ul id="shop" class="shop"></ul>
-          </div>
-
-          <div id="panel-trade" class="panel tab-panel" role="tabpanel" aria-labelledby="tab-trade" hidden>
-            <p id="bank-left" class="note bank-left"></p>
-            <div id="offer-box" class="offer" hidden>
-              <h2>Trade offer</h2>
-              <p id="offer-text"></p>
-              <ul id="offer-answers" class="answers"></ul>
-              <div id="offer-buttons" class="choices"></div>
-              <div id="counter-box" hidden>
-                <p class="pick-label">Counter-offer: you give</p>
-                <div id="counter-mine" class="steppers"></div>
-                <p class="pick-label">You get</p>
-                <div id="counter-theirs" class="steppers"></div>
-                <div class="choices">
-                  <button type="button" id="send-counter" class="primary">Send counter-offer</button>
-                  <button type="button" id="cancel-counter">Cancel</button>
-                </div>
-              </div>
-            </div>
-            <div id="trade-box" hidden>
-              <h2>With the bank</h2>
-              <p class="pick-label">Give</p>
-              <div id="give" class="pick" role="group" aria-label="Give"></div>
-              <p class="pick-label">For 1</p>
-              <div id="get" class="pick" role="group" aria-label="For 1"></div>
-              <button type="button" id="trade" class="primary">Trade</button>
-            </div>
-            <div id="deal-box" hidden>
-              <h2>With players <span id="offers-left" class="cost"></span></h2>
-              <p class="pick-label">You give</p>
-              <div id="deal-give" class="steppers"></div>
-              <p class="pick-label">You get</p>
-              <div id="deal-get" class="steppers"></div>
-              <p class="pick-label">Offer to</p>
-              <div id="deal-to" class="pick" role="group" aria-label="Offer to"></div>
-              <label class="open-offer"><input type="checkbox" id="deal-open"> Open offer: the first to accept gets it, straight away</label>
-              <button type="button" id="make-offer" class="primary">Make offer</button>
-            </div>
-            <div id="coin-box" hidden>
-              <h2>Coins</h2>
-              <p id="coin-note" class="note"></p>
-              <div id="coin-buy" class="choices"></div>
-              <div id="coin-spend" class="choices"></div>
-            </div>
-            <p id="trade-empty" class="note">You can trade on your turn, after rolling.</p>
           </div>
 
           <div id="panel-projects" class="panel tab-panel" role="tabpanel" aria-labelledby="tab-projects" hidden>
@@ -228,6 +185,72 @@
           </div>
         </aside>
       </div>
+      <!-- What you have to answer before the game goes on (roll, lose cards, who to steal from...), in the
+           middle of the screen. play.js (placeChoices) moves #choices in here from the turn bar. Not modal:
+           your hand and projects stay usable behind it. -->
+      <section id="ask" class="ask" role="dialog" aria-labelledby="ask-title" aria-describedby="ask-text" hidden>
+        <h2 id="ask-title"></h2>
+        <p id="ask-text"></p>
+        <div id="ask-choices"></div>
+        <button type="button" id="ask-away" class="ask-away">Look at the board</button>
+      </section>
+      <!-- Trading: an offer to answer, or one to make, with what you give and what you get side by side -->
+      <dialog id="trade-window" class="trade-window" aria-labelledby="trade-title">
+        <div class="trade-inner">
+          <div class="trade-head">
+            <h2 id="trade-title">Trade</h2>
+            <button type="button" id="trade-close">Close</button>
+          </div>
+          <div id="trade-panes" class="pick seg" role="group" aria-label="Trade with"></div>
+          <p id="trade-error" class="error" role="alert"></p>
+          <div id="offer-box" data-pane="offer" hidden>
+            <p id="offer-text"></p>
+            <div id="offer-swap"></div>
+            <p id="offer-short" class="note" hidden></p>
+            <ul id="offer-answers" class="answers"></ul>
+            <div id="offer-buttons" class="choices"></div>
+            <div id="counter-box" hidden>
+              <h3>Your counter-offer</h3>
+              <div class="swap compose">
+                <div class="swap-side give"><p class="swap-label">You give</p><div id="counter-mine-cards" class="swap-cards"></div><div id="counter-mine" class="steppers"></div></div>
+                <span class="swap-arrow" aria-hidden="true">⇄</span>
+                <div class="swap-side get"><p class="swap-label">You get</p><div id="counter-theirs-cards" class="swap-cards"></div><div id="counter-theirs" class="steppers"></div></div>
+              </div>
+              <div class="choices">
+                <button type="button" id="send-counter" class="primary">Send counter-offer</button>
+                <button type="button" id="cancel-counter">Cancel</button>
+              </div>
+            </div>
+          </div>
+          <div id="deal-box" data-pane="players" hidden>
+            <p id="offers-left" class="note"></p>
+            <div class="swap compose">
+              <div class="swap-side give"><p class="swap-label">You give</p><div id="deal-give-cards" class="swap-cards"></div><div id="deal-give" class="steppers"></div></div>
+              <span class="swap-arrow" aria-hidden="true">⇄</span>
+              <div class="swap-side get"><p class="swap-label">You get</p><div id="deal-get-cards" class="swap-cards"></div><div id="deal-get" class="steppers"></div></div>
+            </div>
+            <p class="pick-label">Offer to</p>
+            <div id="deal-to" class="pick" role="group" aria-label="Offer to"></div>
+            <label class="open-offer"><input type="checkbox" id="deal-open"> Open offer: the first to accept gets it, straight away</label>
+            <button type="button" id="make-offer" class="primary">Make offer</button>
+          </div>
+          <div id="trade-box" data-pane="bank" hidden>
+            <div id="bank-swap"></div>
+            <p class="pick-label">Give</p>
+            <div id="give" class="pick" role="group" aria-label="Give"></div>
+            <p class="pick-label">For 1</p>
+            <div id="get" class="pick" role="group" aria-label="For 1"></div>
+            <button type="button" id="trade" class="primary">Trade</button>
+          </div>
+          <div id="coin-box" data-pane="coins" hidden>
+            <p id="coin-note" class="note"></p>
+            <div id="coin-buy" class="choices"></div>
+            <div id="coin-spend" class="choices"></div>
+          </div>
+          <p id="trade-empty" class="note">You can trade on your turn, after rolling.</p>
+          <p id="bank-left" class="note bank-left"></p>
+        </div>
+      </dialog>
       <!-- Opened through the invite link without a seat yet: a name, then the next open seat -->
       <dialog id="join" class="game-over join" aria-labelledby="join-title">
         <form id="join-form" method="dialog" autocomplete="off">

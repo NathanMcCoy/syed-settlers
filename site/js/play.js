@@ -409,8 +409,7 @@ async function game(gameId) {
   $('invite-share').addEventListener('click', () => {
     navigator.share({ title: 'Syed Settlers', text: 'Join my game of Syed Settlers', url: $('invite-link').value }).catch(() => { /* closed */ });
   });
-  const live = new EventSource(`/api/games/${id}/live?k=${encodeURIComponent(key)}`);
-  live.onmessage = e => render(JSON.parse(e.data));
+  connect();
   $('trade').addEventListener('click', () => {
     if (trade.give !== null && trade.get !== null) send(`trade ${trade.give} ${trade.get}`);
   });
@@ -429,6 +428,11 @@ async function game(gameId) {
     if (e.key === 'Escape' && mode) { mode = null; moveFrom = null; render(snap); }
   });
   for (const t of document.querySelectorAll('[role="tab"]')) t.addEventListener('click', () => showTab(t.dataset.tab));
+  $('tab-trade').addEventListener('click', openTrade);
+  $('trade-close').addEventListener('click', () => $('trade-window').close());
+  // A click outside the window closes it (its content is all inside .trade-inner)
+  $('trade-window').addEventListener('click', e => { if (e.target === $('trade-window')) $('trade-window').close(); });
+  $('ask-away').addEventListener('click', () => { askAway = snap.view.phase; placeChoices(snap.view); });
   // The end-of-game popup: closed by its button or Escape (shown once per game, see showGameOver)
   $('game-over-close').addEventListener('click', () => $('game-over').close());
   // A game you just started with friends opens on its invite links, once
@@ -438,6 +442,31 @@ async function game(gameId) {
   } else {
     showTab(store.get('settlers.tab') || 'build', false);
   }
+}
+
+// Live updates. A server restart or update (a few seconds; games are saved) ends the stream. The browser
+// retries by itself, but not after an error page (Cloudflare's, while the server is down), so this does.
+const RECONNECTING = 'Reconnecting to the game…';
+let retry = 1000;
+function connect() {
+  const live = new EventSource(`/api/games/${id}/live?k=${encodeURIComponent(key)}`);
+  live.onmessage = e => {
+    retry = 1000;
+    if ($('move-error').textContent === RECONNECTING) $('move-error').textContent = '';
+    render(JSON.parse(e.data));
+  };
+  live.onerror = async () => {
+    $('move-error').textContent = RECONNECTING;
+    if (live.readyState !== EventSource.CLOSED) return;   // the browser is already retrying
+    live.close();
+    // Gone for good (removed after a day idle): say so and stop
+    try {
+      const res = await fetch(`/api/games/${id}?k=${encodeURIComponent(key)}`);
+      if (res.status === 404) { $('move-error').textContent = (await res.json()).error; return; }
+    } catch { /* still down */ }
+    setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 15_000);
+  };
 }
 
 // ---------- A bots-only game's pace ----------
@@ -492,10 +521,10 @@ function drawPace(data) {
   }
 }
 
-// ---------- Tabs (Build, Trade, Projects, Log, Invite) ----------
+// ---------- Tabs (Build, Projects, City, Log, Invite; Trade opens its own window) ----------
 
 function showTab(name, remember = true) {
-  if ($(`tab-${name}`)?.hidden) name = 'build';
+  if (name === 'trade' || $(`tab-${name}`)?.hidden) name = 'build';   // ('trade': saved when it was a tab)
   for (const t of document.querySelectorAll('[role="tab"]')) {
     const on = t.dataset.tab === name;
     t.setAttribute('aria-selected', String(on));
@@ -554,12 +583,15 @@ async function send(move) {
   sending = true;
   sentAt = version;
   $('move-error').textContent = '';
+  $('trade-error').textContent = '';
+  lastMove = move;
   try {
     const res = await fetch(`/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k: key, move }) });
-    if (!res.ok) $('move-error').textContent = (await res.json()).error;
+    if (!res.ok) $('trade-error').textContent = $('move-error').textContent = (await res.json()).error;
+    if (res.ok && /^(trade|deal|accept) |^answer \S+ no/.test(move)) $('trade-window').close();
     if (res.ok && /^(hut|lodge|path|ship|moveship|wall|recruit|promote|activate|knightmove|displace|chase) /.test(move)) { mode = null; moveFrom = null; }
   } catch {
-    $('move-error').textContent = 'Couldn\'t reach the server. Check your connection and try again.';
+    $('trade-error').textContent = $('move-error').textContent = 'Couldn\'t reach the server. Check your connection and try again.';
   } finally {
     sending = false;
   }
@@ -582,15 +614,14 @@ function render(data) {
     ? (moveFrom === null ? 'Click a lit ship to move it (Esc to cancel).' : 'Click where the ship goes (Esc to cancel).')
     : mode && `Click a lit spot to build your ${SHOP.find(s => s.key === mode).name} (Esc to cancel).`;
   $('status').textContent = mode ? picking
-    : offered ? `${nameOf(v.offer.by)} offers you a trade: accept or decline it in the Trade tab.` : status(v);
-  // An offer to you, new since last time: open the Trade tab so you see it
-  if (offered && !(before?.view.offer && before.view.legal.some(m => m.startsWith('answer ')))) showTab('trade', false);
+    : offered ? `${nameOf(v.offer.by)} offers you a trade.` : status(v);
   $('trade-badge').hidden = !offered;
   drawDice(v);
   rollNoteDone(v);
   showRoll(v, before);
   showBought(v, before);
   drawChoices(v);
+  placeChoices(v);
   drawPlayers(v);
   showInvites(snap);
   drawHand(v);
@@ -601,12 +632,13 @@ function render(data) {
   drawProjects(v);
   drawCity(v);
   drawCoins(v);
+  drawTradeWindow(v, before?.view, offered);
   drawLog();
   drawPace(data);
   showGameOver(v);
-  $('trade-empty').hidden = !$('offer-box').hidden || !$('trade-box').hidden || !$('deal-box').hidden || !$('coin-box').hidden;
   document.body.dataset.phase = v.phase;
   document.body.dataset.myTurn = String(v.toAct === v.you && v.phase !== 'over');
+  document.body.dataset.offered = String(!!offered);
 }
 
 // Fog Islands: hexes revealed since the island was drawn get their terrain and number
@@ -852,6 +884,7 @@ function rollShow(seat, dice, total, who) {
   const box = $('roll-show');
   for (const t of rollTimers) clearTimeout(t);
   rollTimers = [];
+  askFrom = Date.now() + ROLL_TUMBLE_MS + 900;
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const faces = dice.map(() => Object.assign(document.createElement('span'), { className: 'die big' }));
   const sum = Object.assign(document.createElement('span'), { className: `roll-total p${seat}`, textContent: total });
@@ -1295,8 +1328,8 @@ function drawChoices(v) {
   for (const m of moves) {
     const [word, n] = m.split(' ');
     if (word === 'roll') box.append(button('Roll the dice', m, 'primary'));
-    if (word === 'discard') box.append(button(`Lose ${CARD_NAMES[n]} (${held(v, Number(n))})`, m));
-    if (word === 'take') box.append(button(v.phase === 'marketDay' ? `Take everyone's ${RESOURCES[n]}` : `Take ${RESOURCES[n]}`, m));
+    if (word === 'discard') box.append(button(`Lose ${CARD_NAMES[n]} (${held(v, Number(n))})`, m, `card r${n}`));
+    if (word === 'take') box.append(button(v.phase === 'marketDay' ? `Take everyone's ${RESOURCES[n]}` : `Take ${RESOURCES[n]}`, m, `card r${n}`));
     // The city expansion
     if (word === 'choose') box.append(button(chooseLabel(v, Number(n)), m));
     if (word === 'takecard') box.append(button(`Take a ${CARD_NAMES[m.split(' ')[2]]}`, m));
@@ -1333,6 +1366,41 @@ function drawChoices(v) {
     // Projects are played from Your projects, under the hand (drawMyProjects)
   }
   if (moves.includes('end')) box.append(button('End turn', 'end', 'primary'));
+  // An offer to you, or yours: back to its window, if you closed it
+  if (v.offer && v.you !== null && (v.offer.by === v.you || moves.some(m => m.startsWith('answer ')))) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: v.offer.by === v.you ? 'See your offer' : 'See the trade offer' });
+    if (v.offer.by !== v.you) b.className = 'primary';
+    b.addEventListener('click', () => { offerPane = true; openTrade(); });
+    box.prepend(b);
+  }
+}
+
+// Where the choices show: in the middle of the screen (#ask) when the game waits for an answer that is
+// only buttons, in the turn bar when the answer is on the board (the popup would cover it) or when you're
+// free to do other things first (these phases). "Look at the board" puts a question in the bar until the next one.
+const BAR_PHASES = new Set(['main', 'sail', 'drive', 'moveGuards']);
+const ASK_TITLES = { preRoll: 'Your turn!', secondRoll: 'Roll again!', discard: 'Lose cards', steal: 'Steal a card', rob: 'Rob someone', gold: 'Take a resource', pick: 'Take a resource', harvest: 'Good Harvest', marketDay: 'Market Day', bid: 'Wagon vote' };
+let askAway = '';     // the phase whose question was put away
+let askFrom = 0;      // no question before this time: the last roll is still being shown
+let askTimer = null;
+function placeChoices(v) {
+  clearTimeout(askTimer);
+  const box = $('choices'), ask = $('ask');
+  const rolling = v.phase === 'preRoll' || v.phase === 'secondRoll';
+  const wanted = v.toAct === v.you && v.phase !== 'over' && box.childElementCount > 0 && !BAR_PHASES.has(v.phase)
+    && (rolling || !layers.targets.childElementCount);
+  if (!wanted || askAway !== v.phase) askAway = '';
+  const popup = wanted && !askAway;
+  const home = popup ? $('ask-choices') : $('turnbar');
+  if (box.parentElement !== home) home.append(box);
+  const wait = askFrom - Date.now();
+  ask.hidden = !popup || wait > 0;
+  if (!popup) return;
+  if (wait > 0) { askTimer = setTimeout(() => placeChoices(snap.view), wait); return; }
+  $('roll-show').hidden = true;
+  $('ask-title').textContent = ASK_TITLES[v.phase] ?? 'Your decision';
+  $('ask-text').textContent = status(v).replace(/^Your turn: r/, 'R');
+  ask.dataset.phase = v.phase;
 }
 
 // Merchant trains: the vote's bid, as Fish and Grain steppers and a Bid button
@@ -1608,7 +1676,7 @@ const countsText = h => (h.slice(5).some(n => n) ? h : h.slice(0, 5)).join(',');
 
 // +/− steppers for the five resources (and the city expansion's commodities): obj[side][r] counts, at
 // most max(r); raising one clears the same kind on the other side (a kind is on one side of a trade only)
-function steppers(box, obj, side, other, max, redraw) {
+function steppers(box, obj, side, other, max, redraw, own = false) {
   box.replaceChildren(...(snap.view.city ? CARD_NAMES : RESOURCES).map((name, r) => {
     const row = document.createElement('span');
     row.className = `stepper card r${r}`;
@@ -1619,7 +1687,7 @@ function steppers(box, obj, side, other, max, redraw) {
     less.disabled = obj[side][r] === 0;
     less.addEventListener('click', () => { obj[side][r]--; redraw(); });
     const count = document.createElement('span');
-    count.textContent = `${name} ${obj[side][r]}`;
+    count.textContent = `${name} ${obj[side][r]}${own ? ` of ${max(r)}` : ''}`;   // own: out of how many you hold
     const more = document.createElement('button');
     more.type = 'button';
     more.textContent = '+';
@@ -1629,6 +1697,74 @@ function steppers(box, obj, side, other, max, redraw) {
     row.append(less, count, more);
     return row;
   }));
+}
+
+// Cards as tiles: a big count and the name
+function cardTiles(counts) {
+  const tiles = [...counts].map((n, r) => {
+    if (!n) return null;
+    const t = Object.assign(document.createElement('span'), { className: `tile card r${r}` });
+    t.append(Object.assign(document.createElement('b'), { textContent: n }), ' ', Object.assign(document.createElement('span'), { textContent: CARD_NAMES[r] }));
+    return t;
+  }).filter(Boolean);
+  return tiles.length ? tiles : [Object.assign(document.createElement('span'), { className: 'note', textContent: 'Nothing yet' })];
+}
+
+// A trade, seen at a glance: what goes on the left, what comes on the right
+function swapView(give, get, giveLabel = 'You give', getLabel = 'You get') {
+  const side = (cls, label, counts) => {
+    const d = Object.assign(document.createElement('div'), { className: `swap-side ${cls}` });
+    const cards = Object.assign(document.createElement('div'), { className: 'swap-cards' });
+    cards.append(...cardTiles(counts));
+    d.append(Object.assign(document.createElement('p'), { className: 'swap-label', textContent: label }), cards);
+    return d;
+  };
+  const arrow = Object.assign(document.createElement('span'), { className: 'swap-arrow', textContent: '⇄' });
+  arrow.setAttribute('aria-hidden', 'true');
+  const box = Object.assign(document.createElement('div'), { className: 'swap' });
+  box.append(side('give', giveLabel, give), arrow, side('get', getLabel, get));
+  return box;
+}
+
+// The trade window: one part at a time (an offer, players, the bank, coins), with buttons to switch
+const PANES = { offer: ['offer-box', 'Offer'], players: ['deal-box', 'Players'], bank: ['trade-box', 'Bank'], coins: ['coin-box', 'Coins'] };
+let pane = 'players';      // the part last picked
+let offerPane = true;      // while there's an offer, show it (until another part is picked)
+let lastMove = '';
+const offerKey = o => (o ? JSON.stringify([o.by, o.give, o.get, o.to, o.open]) : '');
+
+function openTrade() {
+  drawTradeWindow(snap.view);
+  if (!$('trade-window').open) $('trade-window').showModal();
+}
+
+// Called with the view before on a live update: a new offer to you opens the window, and one that's gone
+// closes it (unless you withdrew yours, to write another)
+function drawTradeWindow(v, was, offered = false) {
+  const box = $('trade-window');
+  if (was !== undefined || offered) {
+    const isNew = v.offer && offerKey(v.offer) !== offerKey(was?.offer);
+    if (isNew) { offerPane = true; lastMove = ''; }
+    if (box.open && (v.phase === 'over' || (was?.offer && !v.offer && lastMove !== 'withdraw'))) box.close();
+    if (isNew && offered && !box.open) box.showModal();
+  }
+  const have = Object.keys(PANES).filter(p => !$(PANES[p][0]).hidden);
+  const show = v.offer && offerPane ? 'offer' : have.includes(pane) ? pane : have[0];
+  box.dataset.show = show ?? '';
+  $('trade-title').textContent = show !== 'offer' ? 'Trade' : v.offer.by === v.you ? 'Your offer' : v.offer.to.includes(v.you) ? `${nameOf(v.offer.by)} offers you a trade` : `${nameOf(v.offer.by)}'s offer`;
+  $('trade-panes').hidden = have.length < 2;
+  $('trade-panes').replaceChildren(...have.map(p => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: PANES[p][1] });
+    b.dataset.pick = p;
+    b.setAttribute('aria-pressed', String(p === show));
+    b.addEventListener('click', () => {
+      offerPane = p === 'offer';
+      if (p !== 'offer') pane = p;
+      drawTradeWindow(snap.view);
+    });
+    return b;
+  }));
+  $('trade-empty').hidden = have.length > 0;
 }
 
 // The counter-offer being written by this player (null: none). mine = what I give, theirs = what
@@ -1644,6 +1780,14 @@ function drawOffer(v) {
   const by = o.by === v.you ? 'You offer' : `${nameOf(o.by)} offers`;
   const to = o.to.map(s => (s === v.you ? 'you' : nameOf(s))).join(', ');
   $('offer-text').textContent = `${by} ${cardsText(o.give)} for ${cardsText(o.get)}, to ${to}.${o.open ? ' Open offer: the first to accept gets it.' : ''}`;
+  // The same from the reader's side; someone it isn't for sees it from the offerer's
+  const forMe = o.to.includes(v.you);
+  $('offer-swap').replaceChildren(o.by === v.you ? swapView(o.give, o.get)
+    : forMe ? swapView(o.get, o.give)
+    : swapView(o.give, o.get, `${nameOf(o.by)} gives`, `${nameOf(o.by)} gets`));
+  const short = forMe && o.answers[v.you] === null && o.get.some((n, r) => n > held(v, r));
+  $('offer-short').hidden = !short;
+  $('offer-short').textContent = short ? 'You don\'t hold all of these cards, so you can only decline or counter.' : '';
   $('offer-answers').replaceChildren(...o.to.map(s => {
     const li = document.createElement('li');
     li.className = `p${s}`;
@@ -1654,6 +1798,7 @@ function drawOffer(v) {
       li.textContent = o.by === v.you
         ? `${who} counters: you give ${cardsText(c.give)} for ${cardsText(c.get)}`
         : `${who} countered: ${cardsText(c.get)} for ${nameOf(o.by)}'s ${cardsText(c.give)}`;
+      if (o.by === v.you) li.append(swapView(c.give, c.get));
     } else {
       li.textContent = `${who}: ${o.answers[s] === true ? 'accepted' : o.answers[s] === false ? 'declined' : 'thinking…'}`;
     }
@@ -1679,10 +1824,13 @@ function drawOffer(v) {
     box.append(c);
   }
   $('counter-box').hidden = !counter;
+  $('offer-swap').hidden = $('offer-buttons').hidden = !!counter;   // (the text above still says what was offered)
   if (counter) {
     counter.mine = counter.mine.map((n, r) => Math.min(n, held(v, r)));
     const redraw = () => drawOffer(snap.view);
-    steppers($('counter-mine'), counter, 'mine', 'theirs', r => held(v, r), redraw);
+    $('counter-mine-cards').replaceChildren(...cardTiles(counter.mine));
+    $('counter-theirs-cards').replaceChildren(...cardTiles(counter.theirs));
+    steppers($('counter-mine'), counter, 'mine', 'theirs', r => held(v, r), redraw, true);
     steppers($('counter-theirs'), counter, 'theirs', 'mine', () => 9, redraw);
     $('send-counter').disabled = !hasCards(counter.mine) || !hasCards(counter.theirs);
   }
@@ -1699,7 +1847,9 @@ function drawDeal(v) {
   const others = v.players.map((_, s) => s).filter(s => s !== v.you);
   deal.to = deal.to.filter(s => others.includes(s));
   if (!deal.to.length) deal.to = [...others];
-  steppers($('deal-give'), deal, 'give', 'get', r => held(v, r), () => drawDeal(snap.view));
+  $('deal-give-cards').replaceChildren(...cardTiles(deal.give));
+  $('deal-get-cards').replaceChildren(...cardTiles(deal.get));
+  steppers($('deal-give'), deal, 'give', 'get', r => held(v, r), () => drawDeal(snap.view), true);
   steppers($('deal-get'), deal, 'get', 'give', () => 9, () => drawDeal(snap.view));
   $('deal-to').replaceChildren(...others.map(s => {
     const b = document.createElement('button');
@@ -1855,6 +2005,8 @@ function drawTrade(v) {
   if (!gives.includes(trade.give)) trade.give = gives[0];
   const kinds = v.city ? CARD_NAMES : RESOURCES;
   if (trade.get === trade.give || trade.get === null) trade.get = kinds.findIndex((_, i) => i !== trade.give);
+  const only = (r, n) => kinds.map((_, i) => (i === r ? n : 0));
+  $('bank-swap').replaceChildren(swapView(only(trade.give, rateOf(v, trade.give)), only(trade.get, 1)));
   const pick = (box, list, chosen, label, onPick) => {
     box.replaceChildren(...list.map(r => {
       const b = document.createElement('button');
@@ -1890,7 +2042,7 @@ function drawProjects(v) {
     : `${v.deck} left in the deck`;
 }
 
-// Rivers' coins, in the Trade tab: buy one with a resource (at your rate), or spend 2 for a resource
+// Rivers' coins, in the trade window: buy one with a resource (at your rate), or spend 2 for a resource
 function drawCoins(v) {
   const r = v.rivers ?? v.raiders ?? v.traders ?? v.explore;
   $('coin-box').hidden = !r || v.you === null;

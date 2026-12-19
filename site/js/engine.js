@@ -51,6 +51,16 @@ export async function loadEngine(bytes) {
       return move === 'none' ? null : move;
     },
     free: id => x.game_free(id),
+    // Every move so far, one "<seat> <move>" a line: with the seed, players and settings, enough to
+    // rebuild the game (restore). Saved games keep this.
+    moves: id => check(read(x.game_moves(id))),
+    // The same game rebuilt from newGame's arguments and moves(): its new number. Throws if a move
+    // isn't allowed any more (the rules changed since it was saved).
+    restore(seed, players, settings, moves) {
+      if (String(seed).includes('\n')) throw new Error('a seed is one line');
+      const text = Object.entries(settings).map(([k, v]) => `${k}=${v}`).join('\n');
+      return Number(call(x.game_restore, `${seed}\n${players}\n${text}\n--\n${moves}`));
+    },
   };
 }
 
