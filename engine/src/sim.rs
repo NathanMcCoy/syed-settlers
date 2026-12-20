@@ -33,6 +33,7 @@ pub enum BotKind {
     Greedy,
     Plain, // Greedy without trade offers (the original)
     Random,
+    Weighing, // Greedy that weighs its goals (the opening practice's judge; base game only)
 }
 
 impl BotKind {
@@ -41,7 +42,8 @@ impl BotKind {
             "greedy" => Ok(BotKind::Greedy),
             "plain" => Ok(BotKind::Plain),
             "random" => Ok(BotKind::Random),
-            _ => Err(format!("unknown bot {name} (greedy, plain or random)")),
+            "weighing" => Ok(BotKind::Weighing),
+            _ => Err(format!("unknown bot {name} (greedy, plain, random or weighing)")),
         }
     }
     fn make(self, seed: u32) -> Box<dyn Bot> {
@@ -49,6 +51,7 @@ impl BotKind {
             BotKind::Greedy => Box::new(Greedy::new(seed)),
             BotKind::Plain => Box::new(Greedy::plain(seed)),
             BotKind::Random => Box::new(RandomBot::new(seed)),
+            BotKind::Weighing => Box::new(Greedy::weighing(seed)),
         }
     }
 }
@@ -65,36 +68,7 @@ pub fn play_with(settings: &Settings, seed: u32, players: usize, max_turns: u32,
     let mut g = Game::new(&island, settings, players, seed.wrapping_mul(2654435761));
     let mut bots: Vec<Box<dyn Bot>> =
         (0..players).map(|i| kinds[i % kinds.len()].make(seed ^ (i as u32 + 1).wrapping_mul(0x9E3779B9))).collect();
-    let mut legal = Vec::with_capacity(256);
-    let mut actions = 0;
-    while !g.over() && g.turn <= max_turns {
-        g.legal(&mut legal);
-        let p = g.to_act() as usize;
-        // Never stuck: a game that isn't over always has something to do
-        if legal.is_empty() {
-            return Err(format!("stuck: nothing legal for seat {p} in {:?} (seed {seed})", g.phase));
-        }
-        let a = bots[p].choose(&g, &legal);
-        if matches!(a, Action::Offer { .. } | Action::Counter { .. }) {
-            g.apply_as(p as u8, a)?; // (offers aren't in legal(): checked here)
-        } else {
-            g.apply_unchecked(a);
-        }
-        actions += 1;
-        // The bots an offer is made to answer it, as on the server
-        if let Some(o) = g.offer {
-            for s in 0..players {
-                if o.to & (1 << s) != 0 && g.offer.is_some_and(|o| o.answers[s] == 0) {
-                    let mut l = Vec::new();
-                    g.legal_for(s as u8, &mut l);
-                    let yes = bots[s].answer(&g, s as u8) && l.contains(&Action::Answer(s as u8, true));
-                    if l.contains(&Action::Answer(s as u8, yes)) {
-                        g.apply_as(s as u8, Action::Answer(s as u8, yes))?;
-                    }
-                }
-            }
-        }
-    }
+    let actions = finish(&mut g, &mut bots, max_turns)?;
     let mut sources = [[0; 5]; MAX_PLAYERS];
     for (p, row) in sources.iter_mut().enumerate().take(players) {
         *row = renown_sources(&g, p);
@@ -104,4 +78,40 @@ pub fn play_with(settings: &Settings, seed: u32, players: usize, max_turns: u32,
         *t = g.token_renown(p);
     }
     Ok(Outcome { winner: g.winner, turns: g.turn, actions, sources, token_renown })
+}
+
+// The bots (one a seat) play the game from where it stands to its end, or until max_turns: how many
+// actions that took
+pub fn finish(g: &mut Game, bots: &mut [Box<dyn Bot>], max_turns: u32) -> Result<u32, String> {
+    let mut legal = Vec::with_capacity(256);
+    let mut actions = 0;
+    while !g.over() && g.turn <= max_turns {
+        g.legal(&mut legal);
+        let p = g.to_act() as usize;
+        // Never stuck: a game that isn't over always has something to do
+        if legal.is_empty() {
+            return Err(format!("stuck: nothing legal for seat {p} in {:?}", g.phase));
+        }
+        let a = bots[p].choose(g, &legal);
+        if matches!(a, Action::Offer { .. } | Action::Counter { .. }) {
+            g.apply_as(p as u8, a)?; // (offers aren't in legal(): checked here)
+        } else {
+            g.apply_unchecked(a);
+        }
+        actions += 1;
+        // The bots an offer is made to answer it, as on the server
+        if let Some(o) = g.offer {
+            for s in 0..g.players {
+                if o.to & (1 << s) != 0 && g.offer.is_some_and(|o| o.answers[s] == 0) {
+                    let mut l = Vec::new();
+                    g.legal_for(s as u8, &mut l);
+                    let yes = bots[s].answer(g, s as u8) && l.contains(&Action::Answer(s as u8, true));
+                    if l.contains(&Action::Answer(s as u8, yes)) {
+                        g.apply_as(s as u8, Action::Answer(s as u8, yes))?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(actions)
 }

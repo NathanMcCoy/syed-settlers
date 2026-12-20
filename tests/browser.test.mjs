@@ -987,10 +987,61 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  test(`${name}: opening practice: place two Huts and Paths, then learn what was best`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      await page.goto(base + '/');
+      await page.click('.practice-link');
+      await page.waitForSelector('#board svg');
+      const asked = new URL(page.url()).searchParams;
+      assert.ok(Number(asked.get('players')) >= 2 && Number(asked.get('players')) <= 4, 'a small table by default');
+      // A table of our own: 3 players, placing second, so the opponents move before, between and after
+      await page.goto(`${base}/practice.html?seed=betta&players=3&seat=1`);
+      for (const [i, kind] of ['corner', 'edge', 'corner', 'edge'].entries()) {
+        // (attached, not visible: an upright Path has no width)
+        await page.waitForSelector(`.target.${kind}`, { state: 'attached' });
+        if (i === 2) {
+          await page.click('#hint');
+          await page.waitForSelector('#hint-list li', { timeout: 90_000 });
+          assert.equal(await page.locator('#hint-list li').count(), 3);
+          assert.equal(await page.locator('#board .rank').count(), 3);
+          // The first choice on the list, through its number on the board: so this pick is the best
+          const best = await page.locator('#hint-list li').first().getAttribute('data-move');
+          await page.locator(`.target[data-move="${best}"]`).click();
+        } else {
+          // The least promising corner; any Path
+          await page.locator(`.target.${kind}`).last().click({ force: true });
+        }
+      }
+      await page.waitForFunction(() => document.body.dataset.review === 'ready', null, { timeout: 90_000 });
+      assert.equal(await page.locator('#steps button').count(), 4);
+      const lesson = page.locator('#lesson');
+      // The first Hut was poor: told why, and shown the top 3 with the pick ringed
+      assert.match(await lesson.innerText(), /A costly pick[\s\S]*What to think about[\s\S]*dots[\s\S]*The top 3 from your place[\s\S]*Yours \(ringed\)/);
+      assert.equal(await page.locator('#board .your-pick').count(), 1);
+      assert.equal(await page.locator('#board .building').count(), 2, 'the board as it was: one opponent Hut, and yours');
+      // The second Hut was number 1
+      await page.locator('#steps button').nth(2).click();
+      assert.match(await lesson.innerText(), /You found number 1/);
+      assert.equal(await page.evaluate(() => localStorage.getItem('settlers.practice.boards')), null, 'looking first (or a repeated island) is no test');
+      // The same island again starts over, with the same first move by the opponent
+      await page.click('#again');
+      await page.waitForSelector('.target.corner');
+      assert.equal(await page.locator('#board .building').count(), 1);
+      assert.ok(await page.locator('#review').isHidden());
+      // A big table
+      await page.click('#size [data-size="large"]');
+      assert.match(page.url(), /players=[56]&/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: pages fit a phone without scrolling sideways`, async () => {
     const { browser, page, errors } = await open(type, { width: 390, height: 844 });
     try {
-      for (const path of ['/', '/viewer.html?seed=betta', '/rules.html']) {
+      for (const path of ['/', '/viewer.html?seed=betta', '/rules.html', '/practice.html?seed=betta&players=6&seat=0']) {
         await page.goto(base + path);
         await page.waitForLoadState('networkidle');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, path);

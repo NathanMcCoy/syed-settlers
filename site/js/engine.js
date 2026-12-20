@@ -51,6 +51,11 @@ export async function loadEngine(bytes) {
       return move === 'none' ? null : move;
     },
     free: id => x.game_free(id),
+    // Opening practice (engine/src/practice.rs): the choices of the seat to act in setup, with the
+    // facts about each; an opponent's setup move; and a choice tried in `games` games from number `from`: how many it won
+    spots: id => JSON.parse(check(read(x.game_spots(id)))),
+    setupBot: id => check(read(x.game_setup_bot(id))),
+    tryout: (id, move, from, games) => Number(call((p, n) => x.game_tryout(id, from, games, p, n), move)),
     // Every move so far, one "<seat> <move>" a line: with the seed, players and settings, enough to
     // rebuild the game (restore). Saved games keep this.
     moves: id => check(read(x.game_moves(id))),

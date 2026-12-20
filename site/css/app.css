@@ -475,6 +475,43 @@ body[data-my-turn="true"] .turnbar .status, body[data-offered="true"] .turnbar .
 .k-mine { background: var(--mine); } .k-paddy { background: var(--paddy); } .k-dunes { background: var(--dunes); }
 .k-sea { background: var(--sea); }
 
+/* Opening practice */
+.practice-link { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1px dashed var(--line); border-radius: 12px; text-decoration: none; background: var(--panel); }
+.practice-link span { color: var(--muted); font-size: 0.85rem; }
+.practice-link:hover { border-color: var(--sea); }
+.practice-bar { flex-wrap: wrap; }
+.practice-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.order { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; padding: 0; margin: 0; }
+.order li { min-width: 26px; padding: 2px 7px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; text-align: center; color: #fff; border: 2px solid transparent; }
+.order li.p0 { background: var(--p0); } .order li.p1 { background: var(--p1); } .order li.p2 { background: var(--p2); color: #1d2228; }
+.order li.p3 { background: var(--p3); } .order li.p4 { background: var(--p4); } .order li.p5 { background: var(--p5); }
+.order li.done { opacity: 0.4; }
+.order li.now { border-color: var(--text); }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0; }
+.steps button { padding: 8px 4px; font-size: 0.85rem; border-bottom: 4px solid var(--line); }
+.steps button[aria-pressed="true"] { outline: 2px solid var(--sea); }
+.steps .best { border-bottom-color: #2f9a4e; } .steps .good { border-bottom-color: #9cc46a; }
+.steps .meh { border-bottom-color: #ef8f12; } .steps .bad { border-bottom-color: #d23c32; }
+.verdict { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-left: 5px solid var(--line); background: var(--bg); border-radius: 4px; }
+.verdict strong { font-size: 1.05rem; }
+.verdict.best { border-color: #2f9a4e; } .verdict.good { border-color: #9cc46a; }
+.verdict.meh { border-color: #ef8f12; } .verdict.bad { border-color: #d23c32; }
+#review h3 { font-size: 0.95rem; margin: 12px 0 4px; }
+.reasons { margin: 0; padding-left: 1.2em; }
+.reasons li { margin: 6px 0; }
+.ranking { list-style: none; padding: 0; margin: 6px 0 0; }
+.ranking li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
+.ranking .rank-text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.ranking .rank-text .note { margin: 0; }
+.rank-n { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; border: 2px solid #1d2228; color: #1d2228; }
+.rank-n.rank-1 { background: #ffd400; } .rank-n.rank-2 { background: #e3e6ea; } .rank-n.rank-3 { background: #e0a15e; }
+.rank-chance { font-weight: 700; font-variant-numeric: tabular-nums; }
+.rank circle { stroke: #1d2228; stroke-width: 2; }
+.rank text { font: 800 12px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; fill: #1d2228; }
+.rank-1 circle { fill: #ffd400; } .rank-2 circle { fill: #e3e6ea; } .rank-3 circle { fill: #e0a15e; }
+.your-pick { fill: none; stroke: #fff; stroke-width: 4; filter: drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1.5px #000); }
+.over-targets { pointer-events: none; }
+
 /* The rules page */
 .rules { display: grid; gap: 16px; max-width: 860px; }
 .rules h2 { margin-top: 0; }

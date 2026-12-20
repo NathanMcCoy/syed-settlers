@@ -57,6 +57,7 @@ pub struct Greedy {
     pub rng: Rng,
     pub offers: bool,      // makes trade offers to other players (off: the original Greedy)
     pub offered_turn: u32, // the turn of its last offer (one a turn)
+    pub weighs: bool,      // picks its goal by what pays back soonest (weigh); off: a Lodge first, always
 }
 
 enum Goal {
@@ -69,12 +70,19 @@ enum Goal {
 
 impl Greedy {
     pub fn new(seed: u32) -> Greedy {
-        Greedy { rng: Rng::new(seed), offers: true, offered_turn: u32::MAX }
+        Greedy { rng: Rng::new(seed), offers: true, offered_turn: u32::MAX, weighs: false }
     }
 
     // The original Greedy, which never offers trades (kept for the base game's fingerprint)
     pub fn plain(seed: u32) -> Greedy {
-        Greedy { rng: Rng::new(seed), offers: false, offered_turn: u32::MAX }
+        Greedy { rng: Rng::new(seed), offers: false, offered_turn: u32::MAX, weighs: false }
+    }
+
+    // Greedy for the base game that weighs its goals against its own income: the opening practice's
+    // judge. The others go for a Lodge whenever they own a Hut, so without Stone they save for ever,
+    // which would make every opening without Stone look hopeless.
+    pub fn weighing(seed: u32) -> Greedy {
+        Greedy { weighs: true, ..Greedy::new(seed) }
     }
 
     pub fn choose(&mut self, g: &Game, legal: &[Action]) -> Action {
@@ -381,6 +389,9 @@ impl Greedy {
 
     // What to work toward, and what it costs
     fn plan(&self, g: &Game, p: u8) -> (Goal, Hand) {
+        if self.weighs {
+            return weigh(g, p);
+        }
         let pu = p as usize;
         let pieces = g.pieces[pu];
         let spot = if pieces[P_HUT] > 0 { reachable_spot(g, p) } else { None };
@@ -502,9 +513,79 @@ impl Greedy {
     }
 }
 
+// The base game's goals (a new Hut with the Paths to it, a Lodge, a project), each worth its Renown plus
+// the cards its extra dots will bring, against the rolls it takes to pay for: the best of them, and the
+// cards the whole of it needs
+fn weigh(g: &Game, p: u8) -> (Goal, Hand) {
+    const GAME: f64 = 80.0;       // rolls in a usual game
+    const PER_RENOWN: f64 = 6.0;  // cards that usually buy 1 Renown
+    const PROJECT: f64 = 0.45;    // Lighthouses, Pilots and their title, and the cards the others bring
+    let pu = p as usize;
+    let pieces = g.pieces[pu];
+    let left = (GAME - g.turn as f64).max(12.0);
+    let income = production(g, p);
+    let worth = |c: usize| {
+        let b = &g.board;
+        let dots: u32 = listed(&b.graph.corner_hexes[c]).filter(|&h| b.resource[h] != NOBODY).map(|h| pips(b.number[h])).sum();
+        1.0 + dots as f64 / 36.0 * left / PER_RENOWN
+    };
+    let pace = |value: f64, need: &Hand| value / (3.0 + rolls_to_pay(g, p, &income, need));
+    let mut best = (pace(PROJECT, &PROJECT_COST), Goal::Project, PROJECT_COST);
+    if g.deck.is_empty() {
+        best.0 = 0.0;
+    }
+    if pieces[P_LODGE] > 0 && g.huts(pu) > 0 {
+        let top = (0..g.corner_owner.len()).filter(|&c| g.corner_owner[c] == p && g.corner_kind[c] == HUT).map(worth).fold(0.0, f64::max);
+        let score = pace(top, &LODGE_COST);
+        if score > best.0 {
+            best = (score, Goal::Lodge, LODGE_COST);
+        }
+    }
+    if pieces[P_HUT] > 0 {
+        if let Some((c, d, first)) = reachable_spot(g, p) {
+            let mut need = HUT_COST;
+            for (n, cost) in need.iter_mut().zip(PATH_COST) {
+                *n += cost * d as u8;
+            }
+            let score = pace(worth(c), &need);
+            if score > best.0 {
+                best = (score, first.map_or(Goal::Hut, Goal::Edge), need);
+                if d == 0 {
+                    best.1 = Goal::Hut;
+                }
+            }
+        }
+    }
+    (best.1, best.2)
+}
+
+// About how many rolls until p can pay `need`, from its hand, its dots and the bank's rates
+fn rolls_to_pay(g: &Game, p: u8, income: &[u32; 5], need: &Hand) -> f64 {
+    const LONGEST: f64 = 128.0;
+    let hand = g.hands[p as usize];
+    let rates: [f64; 5] = std::array::from_fn(|r| g.rate(p, r) as f64);
+    let enough = |rolls: f64| {
+        let (mut short, mut spare) = (0.0, 0.0);
+        for r in 0..5 {
+            let over = hand[r] as f64 + income[r] as f64 / 36.0 * rolls - need[r] as f64;
+            if over < 0.0 { short -= over } else { spare += over / rates[r] }
+        }
+        spare >= short
+    };
+    if enough(0.0) {
+        return 0.0;
+    }
+    let (mut low, mut high) = (0.0, LONGEST);
+    for _ in 0..7 {
+        let mid = (low + high) / 2.0;
+        if enough(mid) { high = mid } else { low = mid }
+    }
+    high
+}
+
 // How good a corner is for p: its dice pips, plus a bonus for resources p doesn't produce yet and
 // for a market
-fn spot_value(g: &Game, p: u8, c: usize) -> f64 {
+pub(crate) fn spot_value(g: &Game, p: u8, c: usize) -> f64 {
     let b = &g.board;
     let have = production(g, p);
     let mut v = 0.0;
