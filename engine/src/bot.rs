@@ -7,7 +7,13 @@
 use crate::game::*;
 use crate::hex::listed;
 use crate::island::pips;
+use crate::practice::promising;
 use crate::rng::Rng;
+
+// The Easy bot's slips: how far below the best its setup corners may fall, and how often it ends its turn
+// instead of going on (asked before every move of its turn, so it adds up)
+const SLOPPY: f64 = 0.3;
+const FORGETS: f64 = 0.12;
 
 #[path = "bot_city.rs"]
 mod city;
@@ -57,6 +63,9 @@ pub struct Greedy {
     pub rng: Rng,
     pub offers: bool,      // makes trade offers to other players (off: the original Greedy)
     pub offered_turn: u32, // the turn of its last offer (one a turn)
+    pub weighs: bool,      // picks its goal by what pays back soonest (weigh); off: a Lodge first, always
+    pub hard: bool,        // the Hard bot's extras on top of that: a better setup, and the expansions
+    pub easy: bool,        // the Easy bot: slips (slip)
 }
 
 enum Goal {
@@ -69,12 +78,86 @@ enum Goal {
 
 impl Greedy {
     pub fn new(seed: u32) -> Greedy {
-        Greedy { rng: Rng::new(seed), offers: true, offered_turn: u32::MAX }
+        Greedy { rng: Rng::new(seed), offers: true, offered_turn: u32::MAX, weighs: false, hard: false, easy: false }
     }
 
     // The original Greedy, which never offers trades (kept for the base game's fingerprint)
     pub fn plain(seed: u32) -> Greedy {
-        Greedy { rng: Rng::new(seed), offers: false, offered_turn: u32::MAX }
+        Greedy { rng: Rng::new(seed), offers: false, ..Greedy::new(seed) }
+    }
+
+    // Greedy for the base game that weighs its goals against its own income: the opening practice's
+    // judge. The others go for a Lodge whenever they own a Hut, so without Stone they save for ever,
+    // which would make every opening without Stone look hopeless.
+    pub fn weighing(seed: u32) -> Greedy {
+        Greedy { weighs: true, ..Greedy::new(seed) }
+    }
+
+    // The bots people can play against: Greedy is Normal
+    pub fn hard(seed: u32) -> Greedy {
+        Greedy { hard: true, ..Greedy::weighing(seed) }
+    }
+    pub fn easy(seed: u32) -> Greedy {
+        Greedy { easy: true, offers: false, ..Greedy::new(seed) }
+    }
+
+    // The Hard bot's setup Huts (the city expansion's Lodge too). On the base game's board, what opening
+    // practice found to win; elsewhere the dots, with Stone and Grain (Lodges) worth more.
+    fn hard_setup(&mut self, g: &Game, p: u8, legal: &[Action]) -> Action {
+        if !g.sea() && !g.city() && !g.explore() && !g.raider_attack() && !g.traders() {
+            let best = promising(g).into_iter().max_by(|a, b| a.0.total_cmp(&b.0));
+            return Action::Hut(best.expect("a free corner").1);
+        }
+        let lodges = if g.cloth() { 1.0 } else { 1.4 }; // (Cloth is won with ships)
+        let have = production(g, p);
+        let value = |c: usize| {
+            let b = &g.board;
+            let mut new = [0.0; 5];
+            let dots: f64 = listed(&b.graph.corner_hexes[c]).map(|h| {
+                let n = pips(b.number[h]) as f64;
+                match b.resource[h] {
+                    GOLD => 1.2 * n,
+                    r if r < 5 => {
+                        if have[r as usize] == 0 {
+                            new[r as usize] = if g.explore() { 2.0 } else { 1.5 };
+                        }
+                        n * if !g.explore() && (r == 1 || r == 2) { lodges } else { 1.0 }
+                    }
+                    _ => 0.0,
+                }
+            }).sum();
+            dots + new.iter().sum::<f64>()
+        };
+        self.best_by(legal, |a| match a {
+            Action::Hut(c) | Action::Lodge(c) => value(*c as usize),
+            _ => f64::MIN,
+        })
+    }
+
+    // The Easy bot's mistakes, or None to play on as Greedy would: it settles for a so-so corner, forgets to
+    // build now and then, and sends the squall and steals without looking who leads.
+    // (Never a move that only harms itself, so it still plays like a person learning.)
+    fn slip(&mut self, g: &Game, p: u8, legal: &[Action]) -> Option<Action> {
+        match g.phase {
+            Phase::SetupHut => {
+                let spread = 1.0 + SLOPPY * self.rng.next_f64();
+                let best = legal.iter().filter_map(|a| if let Action::Hut(c) = a { Some(spot_value(g, p, *c as usize)) } else { None }).fold(0.0, f64::max);
+                self.best_of(legal, |a| match a {
+                    Action::Hut(c) => Some(-(spot_value(g, p, *c as usize) - best / spread).abs()),
+                    _ => None,
+                })
+            }
+            Phase::Main if self.rng.next_f64() < FORGETS && legal.contains(&Action::EndTurn) => Some(Action::EndTurn),
+            Phase::MoveSquall { .. } => {
+                let fine: Vec<Action> = legal.iter().copied().filter(|a| match a {
+                    Action::Squall(h) => squall_value(g, p, *h as usize) > 0.0,
+                    _ => false,
+                }).collect();
+                if fine.is_empty() { None } else { Some(*self.rng.pick(&fine)) }
+            }
+            Phase::Steal => Some(*self.rng.pick(legal)),
+            _ => None,
+        }
     }
 
     pub fn choose(&mut self, g: &Game, legal: &[Action]) -> Action {
@@ -82,6 +165,14 @@ impl Greedy {
             return legal[0];
         }
         let p = g.to_act();
+        if self.easy {
+            if let Some(a) = self.slip(g, p, legal) {
+                return a;
+            }
+        }
+        if self.hard && g.phase == Phase::SetupHut {
+            return self.hard_setup(g, p, legal);
+        }
         if g.explore() {
             if let Some(a) = self.explore_choose(g, p, legal) {
                 return a;
@@ -381,6 +472,9 @@ impl Greedy {
 
     // What to work toward, and what it costs
     fn plan(&self, g: &Game, p: u8) -> (Goal, Hand) {
+        if self.weighs && !g.explore() && !g.pirate_islands() {
+            return weigh(g, p);
+        }
         let pu = p as usize;
         let pieces = g.pieces[pu];
         let spot = if pieces[P_HUT] > 0 { reachable_spot(g, p) } else { None };
@@ -401,7 +495,9 @@ impl Greedy {
                 return (Goal::Project, PROJECT_COST);
             }
         }
-        if pieces[P_LODGE] > 0 && g.huts(pu) > 0 {
+        // (The Hard bot in the Pirate Islands: not while a Lodge is far off)
+        let patient = !self.hard || rolls_to_pay(g, p, &production(g, p), &LODGE_COST) < 20.0;
+        if pieces[P_LODGE] > 0 && g.huts(pu) > 0 && patient {
             return (Goal::Lodge, LODGE_COST);
         }
         // Wonders: once claimed, save for its levels (a finished wonder wins)
@@ -502,9 +598,118 @@ impl Greedy {
     }
 }
 
+// The goals (a new Hut with the Paths to it, a Lodge, a project), each worth its Renown plus
+// the cards its extra dots will bring, against the rolls it takes to pay for: the best of them, and the
+// cards the whole of it needs. Then what the expansions add: ships to a spot, a prize or a village, wonders,
+// and knights against the raiders.
+fn weigh(g: &Game, p: u8) -> (Goal, Hand) {
+    const GAME: f64 = 80.0;       // rolls in a usual game
+    const PER_RENOWN: f64 = 6.0;  // cards that usually buy 1 Renown
+    const PROJECT: f64 = 0.45;    // Lighthouses, Pilots and their title, and the cards the others bring
+    const KNIGHT: f64 = 0.3;      // (the city expansion has knights instead of projects)
+    let pu = p as usize;
+    let pieces = g.pieces[pu];
+    let left = (GAME - g.turn as f64).max(12.0);
+    let income = production(g, p);
+    let worth = |c: usize| {
+        let b = &g.board;
+        let dots: u32 = listed(&b.graph.corner_hexes[c]).filter(|&h| b.resource[h] != NOBODY).map(|h| pips(b.number[h])).sum();
+        1.0 + dots as f64 / 36.0 * left / PER_RENOWN
+    };
+    let pace = |value: f64, need: &Hand| value / (3.0 + rolls_to_pay(g, p, &income, need));
+    let extra = if g.city() { KNIGHT_COST } else { PROJECT_COST };
+    let mut best = (pace(if g.city() { KNIGHT } else { PROJECT }, &extra), Goal::Project, extra);
+    if g.deck.is_empty() && !g.city() {
+        best.0 = 0.0;
+    }
+    if pieces[P_LODGE] > 0 && g.huts(pu) > 0 {
+        let top = (0..g.corner_owner.len()).filter(|&c| g.corner_owner[c] == p && g.corner_kind[c] == HUT).map(worth).fold(0.0, f64::max);
+        let score = pace(top, &LODGE_COST);
+        if score > best.0 {
+            best = (score, Goal::Lodge, LODGE_COST);
+        }
+    }
+    if pieces[P_HUT] > 0 {
+        if let Some((c, d, first)) = reachable_spot(g, p) {
+            let mut need = HUT_COST;
+            for (n, cost) in need.iter_mut().zip(PATH_COST) {
+                *n += cost * d as u8;
+            }
+            let score = pace(worth(c), &need);
+            if score > best.0 {
+                best = (score, first.map_or(Goal::Hut, Goal::Edge), need);
+                if d == 0 {
+                    best.1 = Goal::Hut;
+                }
+            }
+        }
+        if g.sea() && pieces[P_SHIP] > 0 {
+            if let Some((c, d, Some(e))) = reachable_by_sea(g, p) {
+                let mut need = HUT_COST;
+                for (n, cost) in need.iter_mut().zip(SHIP_COST) {
+                    *n += cost * d as u8;
+                }
+                let region = g.board.corner_region[c];
+                let new_island = region < 16 && g.islands_reached[pu] & (1 << region) == 0;
+                let bonus = if new_island { g.settings().sea_island_bonus as f64 } else { 0.0 };
+                let score = pace(worth(c) + bonus, &need);
+                if score > best.0 {
+                    best = (score, Goal::ShipEdge(e), need);
+                }
+            }
+        }
+    }
+    // Ships toward what else the sea scenarios give Renown for
+    if g.sea() && pieces[P_SHIP] > 0 {
+        let prize = if g.tribe() { reachable_prize(g, p).map(|(d, e)| (3.0, d, e)) }
+            else if g.cloth() { reachable_village(g, p).map(|(d, e)| (2.0, d, e)) } else { None };
+        if let Some((value, d, e)) = prize {
+            let score = pace(value, &SHIP_COST.map(|n| n * d as u8));
+            if score > best.0 {
+                best = (score, Goal::ShipEdge(e), SHIP_COST);
+            }
+        }
+    }
+    if g.wonders_on() && g.wonder_of[pu] != NOBODY && g.wonder_level[pu] < 4 {
+        let cost = WONDERS[g.wonder_of[pu] as usize].cost();
+        let score = pace(2.5, &cost);
+        if score > best.0 {
+            best = (score, Goal::Project, cost);
+        }
+    }
+    if g.raider_attack() && g.edge_knights(p) < EDGE_KNIGHTS && g.coast.iter().map(|&h| threat(g, p, h as usize)).sum::<f64>() >= 2.0 {
+        return (Goal::Project, PROJECT_COST);
+    }
+    (best.1, best.2)
+}
+
+// About how many rolls until p can pay `need`, from its hand, its dots and the bank's rates
+fn rolls_to_pay(g: &Game, p: u8, income: &[u32; 5], need: &Hand) -> f64 {
+    const LONGEST: f64 = 128.0;
+    let hand = g.hands[p as usize];
+    let rates: [f64; 5] = std::array::from_fn(|r| g.rate(p, r) as f64);
+    let enough = |rolls: f64| {
+        let (mut short, mut spare) = (0.0, 0.0);
+        for r in 0..5 {
+            let over = hand[r] as f64 + income[r] as f64 / 36.0 * rolls - need[r] as f64;
+            if over < 0.0 { short -= over } else { spare += over / rates[r] }
+        }
+        spare >= short
+    };
+    if enough(0.0) {
+        return 0.0;
+    }
+    let (mut low, mut high) = (0.0, LONGEST);
+    for _ in 0..7 {
+        let mid = (low + high) / 2.0;
+        if enough(mid) { high = mid } else { low = mid }
+    }
+    high
+}
+
 // How good a corner is for p: its dice pips, plus a bonus for resources p doesn't produce yet and
 // for a market
-fn spot_value(g: &Game, p: u8, c: usize) -> f64 {
+pub(crate) fn spot_value(g: &Game, p: u8, c: usize) -> f64 {
     let b = &g.board;
     let have = production(g, p);
     let mut v = 0.0;

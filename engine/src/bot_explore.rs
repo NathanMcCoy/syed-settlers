@@ -73,7 +73,7 @@ impl Greedy {
                 _ => None,
             },
             Phase::Main => {
-                // A harbour (2 Renown), ships (up to 2), cargo for them
+                // A harbour (2 Renown), ships (up to 2 or 3), cargo for them
                 if let Some(a) = legal.iter().find(|a| matches!(a, Action::Harbour(_))) {
                     return Some(*a);
                 }
@@ -81,7 +81,8 @@ impl Greedy {
                     return None; // Greedy builds Huts first
                 }
                 let ships = g.ex.ships.iter().filter(|s| s.owner == p).count();
-                if ships < 2 {
+                // (a third ship pays where there's more to do than settle and raid lairs: the Hard bot)
+                if ships < if self.hard && g.settings().explore >= 3 { 3 } else { 2 } {
                     if let Some(a) = legal.iter().find(|a| matches!(a, Action::BuildShip(_))) {
                         return Some(*a);
                     }

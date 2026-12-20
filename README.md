@@ -1,6 +1,6 @@
 # Syed Settlers
 
-Build on a hex island, trade, and race to 10 Renown, against friends and bots in any mix.
+Build on a hex island, trade, and race to 10 Renown, against friends and bots (Easy, Normal or Hard) in any mix.
 Live at https://settlers.pacificfish.ca.
 
 **Status:** playable against bots and friends (links, no accounts), plain and functional. Games are

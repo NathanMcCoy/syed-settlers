@@ -63,7 +63,7 @@ function body(req) {
 }
 
 // The game API (server/games.mjs does the work):
-//   POST /api/games                 {seats: [{kind: 'person'|'bot', name?}], settings?}: a new game
+//   POST /api/games                 {seats: [{kind: 'person'|'bot', name?, level?: 'easy'|'normal'|'hard'}], settings?}: a new game
 //   GET  /api/games/ID?k=KEY        the board and the game as that seat sees it (no key: watching)
 //   POST /api/games/ID/join         {invite, name}: take the next open seat through the invite link
 //   POST /api/games/ID/move         {k, move}: a move as text

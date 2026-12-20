@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Opening practice · Syed Settlers</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/css/app.css">
+  <!-- The bug button (only in browsers that opened the site with ?bugs=on): a picture and a note,
+       sent through bugs.pacificfish.ca to the admin site's Bug reports. Same file as the admin site's bugreport.js. -->
+  <script src="/js/bugreport.js" data-app="settlers" data-endpoint="https://bugs.pacificfish.ca/api/bugs"></script>
+  <script type="module" src="/js/practice.js"></script>
+</head>
+<body>
+  <header>
+    <h1><a href="/">Syed Settlers</a></h1>
+    <p class="sub">Opening practice: place your two Huts and Paths, then see what the best spots were and why. <a href="/">Play a game</a> · <a href="/rules.html">Rules</a></p>
+  </header>
+  <main class="practice">
+    <div class="table">
+      <div class="main-col">
+        <div class="turnbar practice-bar">
+          <p id="status" class="status" role="status"></p>
+          <ol id="order" class="order" aria-label="The order Huts are placed in"></ol>
+        </div>
+        <p id="error" class="error" role="alert"></p>
+        <div id="board" class="board"></div>
+      </div>
+      <aside class="side">
+        <div class="panel practice-top">
+          <div id="size" class="pick seg" role="group" aria-label="Players">
+            <button type="button" data-size="small" aria-pressed="true">2–4 players</button>
+            <button type="button" data-size="large" aria-pressed="false">5–6 players</button>
+          </div>
+          <button type="button" id="new" class="primary">New island</button>
+          <button type="button" id="again">Same island again</button>
+        </div>
+        <section id="turn" class="panel">
+          <h2 id="turn-title"></h2>
+          <p id="turn-advice"></p>
+          <button type="button" id="hint">Show me the top 3</button>
+          <p id="hint-note" class="note" hidden></p>
+          <div id="hint-list"></div>
+        </section>
+        <section id="review" class="panel" hidden>
+          <h2>How you did</h2>
+          <div id="steps" class="steps" role="group" aria-label="Your four choices"></div>
+          <div id="lesson" aria-live="polite"></div>
+        </section>
+        <section id="progress" class="panel" hidden><h2>Your progress</h2><p id="progress-text"></p></section>
+        <p class="note">How it judges: bots play hundreds of whole games from each choice, with your place in the order and opponents who vary their picks, and count how often you win. Bots trade less cleverly than people, so treat close calls as a tie.</p>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

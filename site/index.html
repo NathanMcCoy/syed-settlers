@@ -16,7 +16,7 @@
 <body>
   <header>
     <h1><a href="/">Syed Settlers</a></h1>
-    <p class="sub">Build on the island, trade, race to Renown. <a href="/rules.html">Rules</a> · <a href="/viewer.html">Island viewer</a></p>
+    <p class="sub">Build on the island, trade, race to Renown. <a href="/rules.html">Rules</a> · <a href="/practice.html">Opening practice</a> · <a href="/viewer.html">Island viewer</a></p>
   </header>
   <main>
     <section id="home" hidden>
@@ -27,6 +27,7 @@
           <button type="button" data-mode="play" aria-pressed="true"><strong>Play</strong><span>Take a seat against bots or friends</span></button>
           <button type="button" data-mode="watch" aria-pressed="false"><strong>Just watch</strong><span>Every seat a bot: pause, step, change the speed</span></button>
         </div>
+        <a class="practice-link" href="/practice.html"><strong>Practise openings</strong><span>Place your starting Huts, then see the best spots and why</span></a>
 
         <section class="step" aria-labelledby="step-players">
           <h2 id="step-players"><span class="step-n">1</span> Who's playing</h2>
@@ -34,7 +35,7 @@
             <span class="seat-icon" aria-hidden="true">★</span>
             <label class="seat-name">Your name <input name="name" maxlength="20" placeholder="Your name"></label>
           </div>
-          <div id="watch-row" class="seat" hidden><span class="seat-icon" aria-hidden="true">🤖</span><div class="seat-name"><span class="bot-name">Bot 1</span><span class="note">Takes the seat you would have had.</span></div></div>
+          <div id="watch-row" class="seat" hidden><span class="seat-icon" aria-hidden="true">🤖</span><div class="seat-name"><span class="bot-name">Bot 1</span><span class="note">Takes the seat you would have had.</span></div><div id="watch-level"></div></div>
           <ol id="seat-rows" class="seats"></ol>
           <div class="add-seats">
             <button type="button" id="add-bot">+ Add a bot</button>

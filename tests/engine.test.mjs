@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { loadEngine } from '../site/js/engine.js';
+import { loadEngine, BOT_LEVELS } from '../site/js/engine.js';
 
 const engine = await loadEngine(readFileSync(new URL('../site/js/settlers.wasm', import.meta.url)));
 
@@ -61,6 +61,51 @@ test('the settings table lists every knob with its range', () => {
   for (const gone of ['islets.count', 'pieces.boat', 'titles.navigator.min', 'projects.deck.winds', 'projects.deck.bargain', 'titles.mostMarkets.min', 'titles.mostMarkets.renown']) assert.ok(!byName[gone], gone);
   assert.equal(byName.win.default, 10);
   assert.equal(byName['projects.faceUp'].kind, 'switch');
+});
+
+test('opening practice: spots, opponents and tryouts through WebAssembly', () => {
+  const id = engine.newGame('betta', 4);
+  const spots = engine.spots(id);
+  assert.equal(spots.length, 54, 'every corner is free');
+  assert.deepEqual(Object.keys(spots[0]), ['corner', 'pips', 'market', 'room', 'next']);
+  const before = engine.view(id, 0);
+  const wins = engine.tryout(id, `hut ${spots[0].corner}`, 0, 40);
+  assert.ok(wins > 0 && wins < 40, `${wins}`);
+  assert.equal(engine.tryout(id, `hut ${spots[0].corner}`, 0, 40), wins, 'the same games again');
+  assert.deepEqual(engine.view(id, 0), before, "trying doesn't move anything");
+  assert.throws(() => engine.tryout(id, 'roll', 0, 1), /isn't allowed/);
+
+  // The same position rebuilt (as the page's workers do) judges the same, and opponents repeat
+  const first = engine.setupBot(id);
+  assert.match(first, /^hut \d+$/);
+  const paths = engine.spots(id);
+  assert.ok(paths.length >= 2 && paths.every(o => 'edge' in o && 'spot' in o));
+  const copy = engine.restore('betta', 4, {}, engine.moves(id));
+  assert.equal(engine.tryout(copy, `path ${paths[0].edge}`, 0, 30), engine.tryout(id, `path ${paths[0].edge}`, 0, 30));
+  assert.equal(engine.setupBot(copy), engine.setupBot(id));
+  for (let i = 2; i < 16; i++) engine.setupBot(id);
+  assert.equal(engine.view(id, 0).phase, 'preRoll');
+  assert.throws(() => engine.setupBot(id), /setup is over/);
+  assert.throws(() => engine.tryout(id, 'roll', 0, 1), /setup is over/);
+  engine.free(id);
+  engine.free(copy);
+});
+
+test('a bot plays at the level it is set to, and an unknown level or seat is refused', () => {
+  const played = level => {
+    const id = engine.newGame('levels', 3);
+    for (let s = 0; s < 3; s++) engine.setBot(id, s, level);
+    for (let i = 0; i < 12; i++) engine.bot(id);
+    const moves = engine.moves(id);
+    engine.free(id);
+    return moves;
+  };
+  const setups = BOT_LEVELS.map(played);
+  assert.equal(new Set(setups).size, 3, 'each level sets up its own way');
+  const id = engine.newGame('levels', 3);
+  assert.throws(() => engine.setBot(id, 0, 'genius'), /no bot level/);
+  assert.throws(() => engine.setBot(id, 3, 'hard'), /no seat 3/);
+  engine.free(id);
 });
 
 test('text seeds with any characters work', () => {

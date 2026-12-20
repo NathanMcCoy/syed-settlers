@@ -102,6 +102,36 @@ test('saved games come back after a restart: seats, keys, log, invite and pace',
   }
 });
 
+test('each bot plays at its seat\'s level, also after a restart; a save from before levels is normal', () => {
+  const dir = folder();
+  const set = [];
+  const watched = { ...engine, setBot: (id, seat, level) => { set.push([seat, level]); engine.setBot(id, seat, level); } };
+  try {
+    const before = makeGames(watched, { botDelay: 0, dataDir: dir });
+    const { id, key } = before.create({ seats: [{ kind: 'person' }, { kind: 'bot', level: 'easy' }, { kind: 'bot' }, { kind: 'bot', level: 'hard' }] });
+    const levels = g => g.open(id, key).seats.map((s, i) => [i, s.level]).filter(x => x[1]);
+    const was = levels(before);
+    assert.deepEqual(was.map(x => x[1]).sort(), ['easy', 'hard', 'normal'], 'everyone sees them; none for a person');
+    assert.deepEqual(set, was, 'and the engine plays them');
+    before.stop();
+    set.length = 0;
+    const after = makeGames(watched, { botDelay: 0, dataDir: dir });
+    assert.deepEqual(levels(after), was);
+    assert.deepEqual(set, was);
+    after.stop();
+    const path = join(dir, `${id}.json`);
+    const s = JSON.parse(readFileSync(path, 'utf8'));
+    for (const seat of s.seats) delete seat.level;
+    writeFileSync(path, JSON.stringify(s));
+    set.length = 0;
+    const old = makeGames(watched, { botDelay: 0, dataDir: dir });
+    assert.deepEqual(set.map(x => x[1]), ['normal', 'normal', 'normal']);
+    old.stop();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a save that no longer loads is kept aside, and idle games are removed with their saves', () => {
   const dir = folder();
   const kept = LIMITS.idleMs;

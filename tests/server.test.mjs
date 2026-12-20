@@ -15,7 +15,7 @@ test('/healthz answers', async () => {
 });
 
 test('the page and the engine are served with the right types and headers', async () => {
-  for (const [path, type] of [['/', 'text/html'], ['/js/viewer.js', 'text/javascript'], ['/js/settlers.wasm', 'application/wasm'], ['/css/app.css', 'text/css'], ['/favicon.svg', 'image/svg+xml'], ['/favicon.ico', 'image/x-icon'], ['/apple-touch-icon.png', 'image/png']]) {
+  for (const [path, type] of [['/', 'text/html'], ['/js/viewer.js', 'text/javascript'], ['/practice.html', 'text/html'], ['/js/practice-worker.js', 'text/javascript'], ['/js/settlers.wasm', 'application/wasm'], ['/css/app.css', 'text/css'], ['/favicon.svg', 'image/svg+xml'], ['/favicon.ico', 'image/x-icon'], ['/apple-touch-icon.png', 'image/png']]) {
     const res = await fetch(base + path);
     assert.equal(res.status, 200, path);
     assert.ok(res.headers.get('content-type').startsWith(type), path);

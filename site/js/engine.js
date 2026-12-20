@@ -4,6 +4,8 @@
 //   engine.island('betta', { 'island.dunes': 2 })  -> the island (engine/src/island.rs to_json)
 //   engine.settingsTable()                          -> [{name, kind, default, min, max, about}]
 // Text goes in and out through the module's memory (engine/src/wasm.rs).
+export const BOT_LEVELS = ['easy', 'normal', 'hard'];
+
 export async function loadEngine(bytes) {
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const x = instance.exports;
@@ -43,6 +45,8 @@ export async function loadEngine(bytes) {
     act(id, seat, move) {
       call((p, n) => x.game_act(id, seat, p, n), move);
     },
+    // How well the bot in `seat` plays: 'easy', 'normal' (as every game starts) or 'hard'
+    setBot(id, seat, level) { check(read(x.game_set_bot(id, seat, BOT_LEVELS.indexOf(level)))); },
     // The bot for the seat to act moves; returns its move as text
     bot: id => check(read(x.game_bot(id))),
     // The bot in `seat` answers an open offer made to it: its move as text, or null if nothing to answer
@@ -51,6 +55,11 @@ export async function loadEngine(bytes) {
       return move === 'none' ? null : move;
     },
     free: id => x.game_free(id),
+    // Opening practice (engine/src/practice.rs): the choices of the seat to act in setup, with the
+    // facts about each; an opponent's setup move; and a choice tried in `games` games from number `from`: how many it won
+    spots: id => JSON.parse(check(read(x.game_spots(id)))),
+    setupBot: id => check(read(x.game_setup_bot(id))),
+    tryout: (id, move, from, games) => Number(call((p, n) => x.game_tryout(id, from, games, p, n), move)),
     // Every move so far, one "<seat> <move>" a line: with the seed, players and settings, enough to
     // rebuild the game (restore). Saved games keep this.
     moves: id => check(read(x.game_moves(id))),

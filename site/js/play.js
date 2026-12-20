@@ -125,12 +125,16 @@ const SCENARIOS = {
   ]],
 };
 
+// "bot", or how well it plays when that isn't the usual
+const botTag = seat => (!seat.level || seat.level === 'normal' ? 'bot' : `${seat.level} bot`);
+
 function home() {
   $('home').hidden = false;
   const form = $('new-game');
   const f = form.elements;
-  // The seats besides yours: { kind: 'bot' | 'person', name }
-  const seats = [{ kind: 'bot' }, { kind: 'bot' }];
+  // The seats besides yours: { kind: 'bot' | 'person', level (a bot's) }; and the bot in yours (Just watch)
+  const seats = [{ kind: 'bot', level: 'normal' }, { kind: 'bot', level: 'normal' }];
+  const first = { kind: 'bot', level: 'normal' };
   const pick = { mode: 'play', game: 'classic', sea: 1, box: 1, explore: 1 };
   let winTouched = false;
 
@@ -146,7 +150,23 @@ function home() {
 
   // ----- Step 1: seats -----
   const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+  // Easy, Normal or Hard, for the bot in seat i
+  function levelPick(s, i) {
+    const group = make('div', { className: 'pick seg level' });
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', `How well the bot in seat ${i + 1} plays`);
+    for (const level of ['easy', 'normal', 'hard']) {
+      const b = make('button', { type: 'button', textContent: level[0].toUpperCase() + level.slice(1) });
+      b.dataset.level = level;
+      b.dataset.seat = i;
+      b.setAttribute('aria-pressed', String(s.level === level));
+      b.addEventListener('click', () => { s.level = level; update(); });
+      group.append(b);
+    }
+    return group;
+  }
   function drawSeats() {
+    $('watch-level').replaceChildren(levelPick(first, 0));
     const list = $('seat-rows');
     list.replaceChildren();
     seats.forEach((s, j) => {
@@ -169,14 +189,14 @@ function home() {
         b.dataset.kind = k;
         b.dataset.seat = i;
         b.setAttribute('aria-pressed', String(s.kind === k));
-        b.addEventListener('click', () => { s.kind = k; update(); });
+        b.addEventListener('click', () => { s.kind = k; s.level ??= 'normal'; update(); });
         kind.append(b);
       }
       const remove = make('button', { type: 'button', className: 'remove', textContent: '✕', disabled: seats.length === 1, title: 'Remove this seat' });
       remove.dataset.remove = i;
       remove.setAttribute('aria-label', `Remove seat ${i + 1}`);
       remove.addEventListener('click', () => { seats.splice(j, 1); update(); });
-      row.append(icon, who, kind, remove);
+      row.append(icon, who, ...(s.kind === 'bot' ? [levelPick(s, i)] : []), kind, remove);
       list.append(row);
     });
     const full = players() >= 6;
@@ -191,7 +211,10 @@ function home() {
       n === 2 && pick.mode === 'play' ? 'Just two? The two-player rules (step 3) make it play better.' : '',
     ].filter(Boolean).join(' ');
   }
-  $('add-bot').addEventListener('click', () => { seats.push({ kind: 'bot' }); update(); });
+  $('add-bot').addEventListener('click', () => { // as good as the last one
+    seats.push({ kind: 'bot', level: seats.findLast(s => s.kind === 'bot')?.level ?? 'normal' });
+    update();
+  });
   $('add-friend').addEventListener('click', () => { seats.push({ kind: 'person' }); update(); });
 
   // ----- Step 2: the game and its scenario -----
@@ -303,7 +326,7 @@ function home() {
   for (const b of form.querySelectorAll('[data-mode]')) {
     b.addEventListener('click', () => {
       pick.mode = b.dataset.mode;
-      if (pick.mode === 'watch') for (const s of seats) s.kind = 'bot';
+      if (pick.mode === 'watch') for (const s of seats) { s.kind = 'bot'; s.level ??= 'normal'; }
       update();
     });
   }
@@ -336,9 +359,9 @@ function home() {
     const watch = pick.mode === 'watch';
     const name = f.name.value.trim();
     if (!watch) store.set('settlers.name', name);
-    const all = [watch ? { kind: 'bot' } : { kind: 'person', name }];
+    const all = [watch ? first : { kind: 'person', name }];
     // A friend's seat goes without a name: it's open until someone joins through the invite link
-    for (const s of seats) all.push({ kind: s.kind });
+    for (const s of seats) all.push(s.kind === 'bot' ? s : { kind: 'person' });
     const settings = {};
     if (winTouched && Number(f.win.value) !== defaultWin()) settings.win = Number(f.win.value);
     if (Number(f.over.value) !== 7) settings['discard.over'] = Number(f.over.value);
@@ -1881,7 +1904,7 @@ function drawPlayers(v) {
     name.textContent = `${seat.name}${s === v.you ? ' (you)' : ''}`;
     const tag = document.createElement('span');
     tag.className = 'tag';
-    tag.textContent = seat.kind === 'bot' ? 'bot' : seat.open ? '' : seat.online || s === v.you ? '' : 'away';
+    tag.textContent = seat.kind === 'bot' ? botTag(seat) : seat.open ? '' : seat.online || s === v.you ? '' : 'away';
     if (seat.open) li.classList.add('open-seat');
     const renown = document.createElement('span');
     renown.className = 'renown';
@@ -2282,7 +2305,7 @@ function showJoin(invite, data) {
   $('join-players').replaceChildren(...data.seats.map((s, i) => {
     const li = document.createElement('li');
     li.className = `p${i}${s.open ? ' open-seat' : ''}`;
-    li.textContent = s.open ? 'Open seat' : `${s.name}${s.kind === 'bot' ? ' (bot)' : ''}`;
+    li.textContent = s.open ? 'Open seat' : `${s.name}${s.kind === 'bot' ? ` (${botTag(s)})` : ''}`;
     return li;
   }));
   if (!open) full();

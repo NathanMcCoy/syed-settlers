@@ -4,6 +4,9 @@
 //   target/release/cli settings                                     every setting, as JSON
 //   target/release/cli sim [--games N] [--players P] [--max-turns T] [--bots greedy,random] [--set ...]
 //                                                                    bots play each other (--bots: by seat, repeated)
+//   target/release/cli openings [--count N] [--players P] [--games T]   how the practice page's analysis
+//                                                                    rates every setup Hut, and how well its shortlist does;
+//                                                                    --facts: a line a corner, to fit practice.rs WORTH to
 // Bot training will be added here.
 use settlers::island::generate;
 use settlers::settings::Settings;
@@ -45,6 +48,7 @@ fn main() {
         }
         Some("settings") => println!("{}", Settings::table_json()),
         Some("sim") => sim(&args, &settings),
+        Some("openings") => openings(&args, &settings, players),
         _ => fail("usage: cli island|bench-island|settings [--seed S] [--count N] [--set \"name=value;...\"]"),
     }
 }
@@ -105,6 +109,72 @@ fn sim(args: &[String], settings: &Settings) {
     if tokens > 0 {
         println!("winners' Renown from tokens: {:.1} a game ({:.0}% of their Renown)",
             tokens as f64 / finished.len() as f64, 100.0 * tokens as f64 / (total + tokens) as f64);
+    }
+}
+
+// Opening practice's analysis (practice.rs), checked: on many islands, at one seat's first and second Hut,
+// every legal corner is tried in T games. Prints how far down the shortlist the best corner was, and
+// what trying out only the top of it costs.
+fn openings(args: &[String], settings: &Settings, players: usize) {
+    use settlers::game::{Action, Game};
+    use settlers::practice::{setup_move, shortlist, tryout};
+    use settlers::rng::Rng;
+    let count: u32 = flag(args, "--count").and_then(|c| c.parse().ok()).unwrap_or(24);
+    let games: u32 = flag(args, "--games").and_then(|c| c.parse().ok()).unwrap_or(400);
+    let rows: Vec<_> = std::thread::scope(|scope| {
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()) as u32;
+        let handles: Vec<_> = (0..threads).map(|t| scope.spawn(move || {
+            let mut out = Vec::new();
+            for i in (t..count).step_by(threads as usize) {
+                let island = generate(settings, &format!("openings{players}-{i}")).unwrap_or_else(|e| fail(&e));
+                let mut g = Game::new(&island, settings, players, i);
+                let mut rng = Rng::new(i);
+                let seat = (i as usize % players) as u8;
+                let mut round = 0;
+                let mut legal = Vec::new();
+                while g.turn == 0 {
+                    g.legal(&mut legal);
+                    if g.to_act() == seat && matches!(legal[0], Action::Hut(_)) {
+                        round += 1;
+                        let order = shortlist(&g);
+                        // Chosen on one set of games, scored on another: the winner isn't flattered by luck
+                        let a: Vec<f64> = order.iter().map(|&c| tryout(&g, Action::Hut(c), 1_000_000, games).unwrap() as f64 / games as f64).collect();
+                        let b: Vec<f64> = order.iter().map(|&c| tryout(&g, Action::Hut(c), 2_000_000, games).unwrap() as f64 / games as f64).collect();
+                        let best = (0..a.len()).max_by(|&x, &y| a[x].total_cmp(&a[y])).unwrap();
+                        if args.iter().any(|x| x == "--facts") {
+                            let dots = |c: usize| settlers::practice::corner_pips(&g, c);
+                            let have = (0..g.corner_owner.len()).filter(|&x| g.corner_owner[x] == seat).map(dots).next().unwrap_or([0; 5]);
+                            for (k, &c) in order.iter().enumerate() {
+                                let market = (g.board.corner_market[c as usize] != settlers::game::NOBODY) as u8;
+                                println!("CSV {round} {i} {seat} {:.4} {:?} {have:?} {market}", (a[k] + b[k]) / 2.0, dots(c as usize));
+                            }
+                        }
+                        out.push((round, i, best, a, b));
+                    }
+                    let m = setup_move(&g, &mut rng);
+                    g.apply_unchecked(m);
+                }
+            }
+            out
+        })).collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    for round in 1..=2 {
+        let mut rows: Vec<_> = rows.iter().filter(|r| r.0 == round).collect();
+        rows.sort_by_key(|r| r.1);
+        let n = rows.len() as f64;
+        println!("Hut {round}, {players} players, {} islands, {games} games a corner:", rows.len());
+        for top in [1, 3, 5, 8, 12, 16, 20] {
+            let within: f64 = rows.iter().map(|r| {
+                let k = (0..top.min(r.3.len())).max_by(|&x, &y| r.3[x].total_cmp(&r.3[y])).unwrap();
+                r.4[r.2] - r.4[k]
+            }).sum::<f64>() / n;
+            let kept = rows.iter().filter(|r| r.2 < top).count();
+            println!("  only the top {top:2}: the best corner is in it {kept}/{} times; costs {:.1} points of win chance", rows.len(), 100.0 * within);
+        }
+        let mean = |f: &dyn Fn(&Vec<f64>) -> f64| 100.0 * rows.iter().map(|r| f(&r.4)).sum::<f64>() / n;
+        println!("  win chance: best {:.1}%, the list's 1st {:.1}%, 5th {:.1}%, 10th {:.1}%, middle {:.1}%",
+            100.0 * rows.iter().map(|r| r.4[r.2]).sum::<f64>() / n, mean(&|v| v[0]), mean(&|v| v[4]), mean(&|v| v[9]), mean(&|v| v[v.len() / 2]));
     }
 }
 

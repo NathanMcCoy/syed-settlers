@@ -14,6 +14,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync } from 'node:fs';
 import { join as joinPath } from 'node:path';
+import { BOT_LEVELS } from '../site/js/engine.js';
 
 export const LIMITS = {
   games: 200,              // most games at once; the oldest finished/idle one goes first
@@ -45,7 +46,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     return text || fallback;
   }
 
-  // seats: [{ kind: 'person' | 'bot', name? }], the first being whoever creates the game, or every
+  // seats: [{ kind: 'person' | 'bot', name?, level? }] (a bot's level: BOT_LEVELS, 'normal' if not given), the first being whoever creates the game, or every
   // seat a bot (bots only: whoever creates it watches, and holds the host key that sets the pace).
   // Another person's seat with a name is kept for them (its own link, in invites); without a name it's
   // open, for whoever comes in through the invite link first.
@@ -56,6 +57,9 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     const botsOnly = seats.every(s => s?.kind === 'bot');
     if (seats[0]?.kind !== 'person' && !botsOnly) throw new Error('the first seat is you (or every seat is a bot)');
     if (!seats.every(s => s?.kind === 'person' || s?.kind === 'bot')) throw new Error('each seat is a person or a bot');
+    for (const l of seats.filter(s => s.kind === 'bot').map(s => s.level)) {
+      if (l !== undefined && !BOT_LEVELS.includes(l)) throw new Error(`a bot's level is ${BOT_LEVELS.join(', ')}`);
+    }
     if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) throw new Error('settings must be an object');
     prune();
     if (games.size >= LIMITS.games) throw new Error('the server is full; try again later');
@@ -69,13 +73,14 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     const bots = [...BOT_NAMES].sort(() => randomBytes(1)[0] - 128);
     const keys = [];
     const table = order.map(({ s, i }, seat) => {
-      if (s.kind === 'bot') return { kind: 'bot', name: bots.pop(), key: null, from: i };
+      if (s.kind === 'bot') return { kind: 'bot', level: s.level ?? 'normal', name: bots.pop(), key: null, from: i };
       if (i !== 0 && !cleanName(s.name, '')) return { kind: 'person', open: true, name: 'Open seat', key: null, from: i };
       const key = newKey();
       keys.push({ from: i, seat, key });
       // A blank name: "Host" for whoever started the game ("You" would read wrong on friends' screens)
       return { kind: 'person', name: cleanName(s.name, i === 0 ? 'Host' : `Friend ${i}`), key: hash(key), from: i };
     });
+    setBots(engineId, table);
     const game = { id, engineId, start, seats: table, log: [], moves: 0, listeners: new Set(), timer: null, touched: now(), created: now() };
     // One invite for the open seats; anyone seated can see it while a seat is open (snapshot)
     game.invite = table.some(t => t.open) ? newKey() : null;
@@ -99,6 +104,11 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     };
   }
 
+  // Each bot plays at its seat's level (games saved before there were levels: normal)
+  function setBots(engineId, seats) {
+    seats.forEach((s, seat) => { if (s.kind === 'bot') engine.setBot(engineId, seat, s.level ?? 'normal'); });
+  }
+
   function get(id) {
     const game = games.get(id);
     if (!game) throw Object.assign(new Error('no such game (it may have ended or the server restarted)'), { status: 404 });
@@ -114,7 +124,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
   }
 
   function seatsPublic(game) {
-    return game.seats.map(s => ({ kind: s.kind, name: s.name, open: !!s.open, online: s.kind === 'bot' || [...game.listeners].some(l => l.seat === game.seats.indexOf(s)) }));
+    return game.seats.map(s => ({ kind: s.kind, level: s.kind === 'bot' ? s.level ?? 'normal' : undefined, name: s.name, open: !!s.open, online: s.kind === 'bot' || [...game.listeners].some(l => l.seat === game.seats.indexOf(s)) }));
   }
 
   // Everything a page needs about a game, from one seat's point of view (a bots-only game: its pace too)
@@ -256,6 +266,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
         const s = JSON.parse(readFileSync(path, 'utf8'));
         if (s.v !== 1) throw new Error(`unknown save version ${s.v}`);
         const engineId = engine.restore(s.start.seed, s.start.players, s.start.settings, s.played);
+        setBots(engineId, s.seats);
         const game = { ...s, engineId, listeners: new Set(), timer: null };
         delete game.v;
         delete game.played;

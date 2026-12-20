@@ -65,6 +65,7 @@ test('bad requests are refused clearly', async () => {
     [{ seats: [{ kind: 'bot' }, { kind: 'person' }] }, /first seat is you/],
     [{ seats: [{ kind: 'person' }] }, /2 to 6 seats/],
     [{ seats: [{ kind: 'person' }, { kind: 'dragon' }] }, /person or a bot/],
+    [{ seats: [{ kind: 'person' }, { kind: 'bot', level: 'genius' }] }, /level is easy, normal, hard/],
     [{ seats: [{ kind: 'person' }, { kind: 'bot' }], settings: { win: 50 } }, /win must be between/],
   ]) {
     const r = await post('/api/games', data);

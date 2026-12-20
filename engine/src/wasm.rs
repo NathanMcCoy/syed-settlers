@@ -17,10 +17,19 @@
 //     rebuilt move by move; answers its number, or "error <why>" (a move the rules no longer allow)
 //   game_bot(id) -> length: the bot for the seat to act makes its move; answers the move's text
 //   game_bot_answer(id, seat) -> length: that seat's bot answers an open offer ("answer S yes|no"), or "none"
+//   game_set_bot(id, seat, level) -> length: how well that seat's bot plays: 0 Easy, 1 Normal (as it
+//     starts), 2 Hard; "ok" or "error <why>"
 //   game_free(id): forget the game
+// Opening practice (practice.rs), for the seat to act in setup:
+//   game_tryout(id, from, games, where, n) -> length: the move as text, tried in games number `from` on:
+//     how many of them the seat won. The game itself doesn't change.
+//   game_setup_bot(id) -> length: the seat to act places a Hut or Path as a varied, sensible opponent;
+//     the move's text
+//   game_spots(id) -> length: its choices and the facts about them, as JSON
 use crate::bot::Greedy;
-use crate::game::{Action, Game};
+use crate::game::{Action, Game, Phase};
 use crate::island::{Island, generate};
+use crate::practice::{paths_json, setup_move, spots_json, tryout};
 use crate::protocol::{action_text, board_json, parse_action, view_json};
 use crate::rng::Rng;
 use crate::settings::Settings;
@@ -157,6 +166,21 @@ pub unsafe extern "C" fn game_act(id: u32, seat: u32, p: *const u8, n: usize) ->
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn game_set_bot(id: u32, seat: u32, level: u32) -> usize {
+    answer_result(with_game(id, |l| {
+        let seed = l.seed ^ (seat + 1).wrapping_mul(0x9E3779B9);
+        let bot = match level {
+            0 => Greedy::easy(seed),
+            1 => Greedy::new(seed),
+            2 => Greedy::hard(seed),
+            _ => return Err(format!("no bot level {level} (0-2)")),
+        };
+        *l.bots.get_mut(seat as usize).ok_or(format!("no seat {seat}"))? = bot;
+        Ok("ok".to_string())
+    }).and_then(|r| r))
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn game_bot(id: u32) -> usize {
     answer_result(with_game(id, |l| {
         if l.game.over() {
@@ -189,6 +213,41 @@ pub extern "C" fn game_bot_answer(id: u32, seat: u32) -> usize {
         l.moves.push((seat, a));
         Ok(action_text(a))
     }).and_then(|r| r))
+}
+
+/// # Safety
+/// `p` must point to `n` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn game_tryout(id: u32, from: u32, games: u32, p: *const u8, n: usize) -> usize {
+    answer_result((|| {
+        let action = parse_action(text(p, n)?)?;
+        with_game(id, |l| {
+            if l.game.turn != 0 {
+                return Err("the setup is over".to_string());
+            }
+            tryout(&l.game, action, from, games).map(|w| w.to_string())
+        })?
+    })())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn game_setup_bot(id: u32) -> usize {
+    answer_result(with_game(id, |l| {
+        if l.game.turn != 0 {
+            return Err("the setup is over".to_string());
+        }
+        // The game's number and the step, not the game's own dice: the same island and moves give the
+        // same replies
+        let a = setup_move(&l.game, &mut Rng::new(l.seed ^ (l.moves.len() as u32 + 1).wrapping_mul(0x9E3779B9)));
+        l.moves.push((l.game.to_act(), a));
+        l.game.apply_unchecked(a);
+        Ok(action_text(a))
+    }).and_then(|r| r))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn game_spots(id: u32) -> usize {
+    answer_result(with_game(id, |l| if l.game.phase == Phase::SetupHut { spots_json(&l.game) } else { paths_json(&l.game) }))
 }
 
 #[unsafe(no_mangle)]

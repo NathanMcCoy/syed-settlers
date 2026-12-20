@@ -253,7 +253,15 @@ for (const [name, type] of Object.entries(BROWSERS)) {
         if (settings.explore) {
           assert.equal(await page.locator('#board polygon[data-terrain="council"]').count(), 1, 'the Council');
           assert.ok(await page.locator('#board polygon[data-terrain="fog"]').count() >= 1 || (await page.evaluate(() => document.body.dataset.phase)) === 'over', 'hidden hexes');
-          assert.ok(await page.locator('#board [data-boat]').count() >= 1 || (await page.evaluate(() => document.body.dataset.phase)) === 'over', 'ships');
+          // Every ship in the game is drawn. (There may be none just then: a ship that settles goes home.) Asked
+          // again for a moment, in case a bot moves between the two looks
+          let drawn, ships;
+          for (let i = 0; i < 50 && (ships === undefined || drawn !== ships); i++) {
+            if (i) await page.waitForTimeout(50);
+            ships = (await (await fetch(`${base}/api/games/${id}`)).json()).view.explore.ships.length;
+            drawn = await page.locator('#board [data-boat]').count();
+          }
+          assert.equal(drawn, ships, 'ships');
           assert.equal(await page.locator('#shop [data-build="lodge"]').count(), 0, 'no Lodges');
         }
         if (settings['box.scenario'] === 5) {
@@ -879,6 +887,32 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  test(`${name}: each bot is Easy, Normal or Hard, Normal unless you pick, and the game shows it`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });   // where the row is tightest
+      await page.goto(base + '/');
+      const picked = () => page.$$eval('[data-level][aria-pressed="true"]', l => l.filter(b => b.offsetParent).map(b => b.dataset.level));
+      assert.deepEqual(await picked(), ['normal', 'normal']);
+      await page.click('[data-level="hard"][data-seat="2"]');
+      await page.click('#add-bot');
+      assert.deepEqual(await picked(), ['normal', 'hard', 'hard'], 'a new bot is as good as the last');
+      await page.click('[data-level="easy"][data-seat="1"]');
+      // Just watch: the bot in your place has a level too
+      await page.click('[data-mode="watch"]');
+      await page.click('[data-level="hard"][data-seat="0"]');
+      assert.deepEqual(await picked(), ['hard', 'easy', 'hard', 'hard']);
+      await page.click('[data-mode="play"]');
+      await page.click('button[type="submit"]');
+      await page.waitForSelector('#board svg');
+      const tags = await page.$$eval('.player-top .tag', l => l.map(t => t.textContent).filter(Boolean).sort());
+      assert.deepEqual(tags, ['easy bot', 'hard bot', 'hard bot']);
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: New game greys out what can't be combined, follows the game's target, and starts what the summary says`, async () => {
     const { browser, page, errors } = await open(type);
     try {
@@ -987,10 +1021,61 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  test(`${name}: opening practice: place two Huts and Paths, then learn what was best`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      await page.goto(base + '/');
+      await page.click('.practice-link');
+      await page.waitForSelector('#board svg');
+      const asked = new URL(page.url()).searchParams;
+      assert.ok(Number(asked.get('players')) >= 2 && Number(asked.get('players')) <= 4, 'a small table by default');
+      // A table of our own: 3 players, placing second, so the opponents move before, between and after
+      await page.goto(`${base}/practice.html?seed=betta&players=3&seat=1`);
+      for (const [i, kind] of ['corner', 'edge', 'corner', 'edge'].entries()) {
+        // (attached, not visible: an upright Path has no width)
+        await page.waitForSelector(`.target.${kind}`, { state: 'attached' });
+        if (i === 2) {
+          await page.click('#hint');
+          await page.waitForSelector('#hint-list li', { timeout: 90_000 });
+          assert.equal(await page.locator('#hint-list li').count(), 3);
+          assert.equal(await page.locator('#board .rank').count(), 3);
+          // The first choice on the list, through its number on the board: so this pick is the best
+          const best = await page.locator('#hint-list li').first().getAttribute('data-move');
+          await page.locator(`.target[data-move="${best}"]`).click();
+        } else {
+          // The least promising corner; any Path
+          await page.locator(`.target.${kind}`).last().click({ force: true });
+        }
+      }
+      await page.waitForFunction(() => document.body.dataset.review === 'ready', null, { timeout: 90_000 });
+      assert.equal(await page.locator('#steps button').count(), 4);
+      const lesson = page.locator('#lesson');
+      // The first Hut was poor: told why, and shown the top 3 with the pick ringed
+      assert.match(await lesson.innerText(), /A costly pick[\s\S]*What to think about[\s\S]*dots[\s\S]*The top 3 from your place[\s\S]*Yours \(ringed\)/);
+      assert.equal(await page.locator('#board .your-pick').count(), 1);
+      assert.equal(await page.locator('#board .building').count(), 2, 'the board as it was: one opponent Hut, and yours');
+      // The second Hut was number 1
+      await page.locator('#steps button').nth(2).click();
+      assert.match(await lesson.innerText(), /You found number 1/);
+      assert.equal(await page.evaluate(() => localStorage.getItem('settlers.practice.boards')), null, 'looking first (or a repeated island) is no test');
+      // The same island again starts over, with the same first move by the opponent
+      await page.click('#again');
+      await page.waitForSelector('.target.corner');
+      assert.equal(await page.locator('#board .building').count(), 1);
+      assert.ok(await page.locator('#review').isHidden());
+      // A big table
+      await page.click('#size [data-size="large"]');
+      assert.match(page.url(), /players=[56]&/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: pages fit a phone without scrolling sideways`, async () => {
     const { browser, page, errors } = await open(type, { width: 390, height: 844 });
     try {
-      for (const path of ['/', '/viewer.html?seed=betta', '/rules.html']) {
+      for (const path of ['/', '/viewer.html?seed=betta', '/rules.html', '/practice.html?seed=betta&players=6&seat=0']) {
         await page.goto(base + path);
         await page.waitForLoadState('networkidle');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, path);
