@@ -253,7 +253,15 @@ for (const [name, type] of Object.entries(BROWSERS)) {
         if (settings.explore) {
           assert.equal(await page.locator('#board polygon[data-terrain="council"]').count(), 1, 'the Council');
           assert.ok(await page.locator('#board polygon[data-terrain="fog"]').count() >= 1 || (await page.evaluate(() => document.body.dataset.phase)) === 'over', 'hidden hexes');
-          assert.ok(await page.locator('#board [data-boat]').count() >= 1 || (await page.evaluate(() => document.body.dataset.phase)) === 'over', 'ships');
+          // Every ship in the game is drawn. (There may be none just then: a ship that settles goes home.) Asked
+          // again for a moment, in case a bot moves between the two looks
+          let drawn, ships;
+          for (let i = 0; i < 50 && (ships === undefined || drawn !== ships); i++) {
+            if (i) await page.waitForTimeout(50);
+            ships = (await (await fetch(`${base}/api/games/${id}`)).json()).view.explore.ships.length;
+            drawn = await page.locator('#board [data-boat]').count();
+          }
+          assert.equal(drawn, ships, 'ships');
           assert.equal(await page.locator('#shop [data-build="lodge"]').count(), 0, 'no Lodges');
         }
         if (settings['box.scenario'] === 5) {
