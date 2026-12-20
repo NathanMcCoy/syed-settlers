@@ -115,7 +115,7 @@ pub fn shortlist(g: &Game) -> Vec<u16> {
 }
 
 // How promising each corner the seat to act may take is, in points of win chance
-fn promising(g: &Game) -> Vec<(f64, u16)> {
+pub(crate) fn promising(g: &Game) -> Vec<(f64, u16)> {
     let me = g.to_act();
     let (dot, new, market) = WORTH[(g.setup_step as usize >= g.players) as usize];
     let mut have = [0; 5];

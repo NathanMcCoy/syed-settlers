@@ -34,6 +34,8 @@ pub enum BotKind {
     Plain, // Greedy without trade offers (the original)
     Random,
     Weighing, // Greedy that weighs its goals (the opening practice's judge; base game only)
+    Easy,     // the Easy and Hard bots people can pick (Greedy is Normal)
+    Hard,
 }
 
 impl BotKind {
@@ -43,7 +45,9 @@ impl BotKind {
             "plain" => Ok(BotKind::Plain),
             "random" => Ok(BotKind::Random),
             "weighing" => Ok(BotKind::Weighing),
-            _ => Err(format!("unknown bot {name} (greedy, plain, random or weighing)")),
+            "easy" => Ok(BotKind::Easy),
+            "hard" => Ok(BotKind::Hard),
+            _ => Err(format!("unknown bot {name} (greedy, plain, random, weighing, easy or hard)")),
         }
     }
     fn make(self, seed: u32) -> Box<dyn Bot> {
@@ -52,6 +56,8 @@ impl BotKind {
             BotKind::Plain => Box::new(Greedy::plain(seed)),
             BotKind::Random => Box::new(RandomBot::new(seed)),
             BotKind::Weighing => Box::new(Greedy::weighing(seed)),
+            BotKind::Easy => Box::new(Greedy::easy(seed)),
+            BotKind::Hard => Box::new(Greedy::hard(seed)),
         }
     }
 }

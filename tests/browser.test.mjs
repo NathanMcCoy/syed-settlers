@@ -879,6 +879,32 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  test(`${name}: each bot is Easy, Normal or Hard, Normal unless you pick, and the game shows it`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });   // where the row is tightest
+      await page.goto(base + '/');
+      const picked = () => page.$$eval('[data-level][aria-pressed="true"]', l => l.filter(b => b.offsetParent).map(b => b.dataset.level));
+      assert.deepEqual(await picked(), ['normal', 'normal']);
+      await page.click('[data-level="hard"][data-seat="2"]');
+      await page.click('#add-bot');
+      assert.deepEqual(await picked(), ['normal', 'hard', 'hard'], 'a new bot is as good as the last');
+      await page.click('[data-level="easy"][data-seat="1"]');
+      // Just watch: the bot in your place has a level too
+      await page.click('[data-mode="watch"]');
+      await page.click('[data-level="hard"][data-seat="0"]');
+      assert.deepEqual(await picked(), ['hard', 'easy', 'hard', 'hard']);
+      await page.click('[data-mode="play"]');
+      await page.click('button[type="submit"]');
+      await page.waitForSelector('#board svg');
+      const tags = await page.$$eval('.player-top .tag', l => l.map(t => t.textContent).filter(Boolean).sort());
+      assert.deepEqual(tags, ['easy bot', 'hard bot', 'hard bot']);
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: New game greys out what can't be combined, follows the game's target, and starts what the summary says`, async () => {
     const { browser, page, errors } = await open(type);
     try {

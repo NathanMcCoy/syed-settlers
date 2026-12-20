@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { loadEngine } from '../site/js/engine.js';
+import { loadEngine, BOT_LEVELS } from '../site/js/engine.js';
 
 const engine = await loadEngine(readFileSync(new URL('../site/js/settlers.wasm', import.meta.url)));
 
@@ -89,6 +89,23 @@ test('opening practice: spots, opponents and tryouts through WebAssembly', () =>
   assert.throws(() => engine.tryout(id, 'roll', 0, 1), /setup is over/);
   engine.free(id);
   engine.free(copy);
+});
+
+test('a bot plays at the level it is set to, and an unknown level or seat is refused', () => {
+  const played = level => {
+    const id = engine.newGame('levels', 3);
+    for (let s = 0; s < 3; s++) engine.setBot(id, s, level);
+    for (let i = 0; i < 12; i++) engine.bot(id);
+    const moves = engine.moves(id);
+    engine.free(id);
+    return moves;
+  };
+  const setups = BOT_LEVELS.map(played);
+  assert.equal(new Set(setups).size, 3, 'each level sets up its own way');
+  const id = engine.newGame('levels', 3);
+  assert.throws(() => engine.setBot(id, 0, 'genius'), /no bot level/);
+  assert.throws(() => engine.setBot(id, 3, 'hard'), /no seat 3/);
+  engine.free(id);
 });
 
 test('text seeds with any characters work', () => {

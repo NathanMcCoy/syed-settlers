@@ -17,6 +17,8 @@
 //     rebuilt move by move; answers its number, or "error <why>" (a move the rules no longer allow)
 //   game_bot(id) -> length: the bot for the seat to act makes its move; answers the move's text
 //   game_bot_answer(id, seat) -> length: that seat's bot answers an open offer ("answer S yes|no"), or "none"
+//   game_set_bot(id, seat, level) -> length: how well that seat's bot plays: 0 Easy, 1 Normal (as it
+//     starts), 2 Hard; "ok" or "error <why>"
 //   game_free(id): forget the game
 // Opening practice (practice.rs), for the seat to act in setup:
 //   game_tryout(id, from, games, where, n) -> length: the move as text, tried in games number `from` on:
@@ -161,6 +163,21 @@ pub unsafe extern "C" fn game_act(id: u32, seat: u32, p: *const u8, n: usize) ->
             Ok("ok".to_string())
         })?
     })())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn game_set_bot(id: u32, seat: u32, level: u32) -> usize {
+    answer_result(with_game(id, |l| {
+        let seed = l.seed ^ (seat + 1).wrapping_mul(0x9E3779B9);
+        let bot = match level {
+            0 => Greedy::easy(seed),
+            1 => Greedy::new(seed),
+            2 => Greedy::hard(seed),
+            _ => return Err(format!("no bot level {level} (0-2)")),
+        };
+        *l.bots.get_mut(seat as usize).ok_or(format!("no seat {seat}"))? = bot;
+        Ok("ok".to_string())
+    }).and_then(|r| r))
 }
 
 #[unsafe(no_mangle)]

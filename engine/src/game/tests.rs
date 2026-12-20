@@ -1123,6 +1123,39 @@ fn random_bots_are_never_stuck_and_greedy_beats_them() {
     assert!(greedy_wins >= 190, "Greedy won only {greedy_wins} of 200 against random play");
 }
 
+// The three levels people can pick: each wins clearly more than the one below it, and a mixed table
+// finishes every kind of game
+#[test]
+fn hard_beats_normal_beats_easy_and_they_finish_every_game() {
+    use crate::sim::{BotKind::{self, Easy, Greedy, Hard}, play_with};
+    let share = |set: &str, players: usize, better: BotKind, worse: BotKind| {
+        let s = Settings::parse_for(set, players).unwrap();
+        let wins: u32 = (0..120).map(|seed| {
+            // Seats swapped every other island
+            let first = seed as usize % 2;
+            let kinds = if first == 0 { [better, worse] } else { [worse, better] };
+            (play_with(&s, seed / 2, players, 900, &kinds).unwrap().winner as usize % 2 == first) as u32
+        }).sum();
+        wins as f64 / 120.0
+    };
+    for (set, players) in [("", 2), ("", 4), ("sea=true", 4), ("city=true", 4), ("explore=5", 4)] {
+        let (h, n) = (share(set, players, Hard, Greedy), share(set, players, Greedy, Easy));
+        assert!(h > 0.5, "{set:?}, {players} players: Hard won {h}");
+        assert!(n > 0.5, "{set:?}, {players} players: Normal won {n}");
+    }
+    let mut games: Vec<String> = (1..=9).map(|n| format!("sea=true;sea.scenario={n}")).collect();
+    games.extend((1..=5).map(|n| format!("box.scenario={n}")));
+    games.extend((1..=5).map(|n| format!("explore={n}")));
+    games.extend(["variant.events=true;variant.ports=true", "city=true", "city=true;sea=true"].map(String::from));
+    for set in games {
+        let s = Settings::parse_for(&set, 3).unwrap();
+        for seed in 0..4 {
+            let o = play_with(&s, seed, 3, 1200, &[Hard, Easy, Greedy]).unwrap();
+            assert!(o.winner != NOBODY, "{set}: seed {seed} never finished");
+        }
+    }
+}
+
 // F14: a game rebuilt from its seed and move list is exactly the game that was played, offers and
 // answers from other seats included
 #[test]

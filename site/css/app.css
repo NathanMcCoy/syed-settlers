@@ -161,6 +161,8 @@ label.seat-name input { font-weight: 400; flex: 1; min-width: 140px; }
 .seg button:first-child { border-radius: 6px 0 0 6px; }
 .seg button:last-of-type { border-radius: 0 6px 6px 0; margin-left: -1px; }
 .pick.seg button[aria-pressed="true"] { outline: none; background: var(--sea); color: #fff; border-color: var(--sea); }
+.pick.level { flex-wrap: nowrap; }
+.pick.level button { padding: 4px 10px; font-size: 0.85rem; }
 .seat .remove { border: none; background: none; color: var(--muted); font-size: 1.1rem; padding: 6px 8px; }
 .seat .remove:hover:not(:disabled) { color: var(--strong); }
 .seat .remove:disabled { visibility: hidden; }
@@ -207,6 +209,8 @@ button.start { font-size: 1.05rem; padding: 10px 22px; border-radius: 8px; }
   .seat { flex-wrap: wrap; }
   .seat.person .seat-name { order: 5; flex-basis: 100%; }
   .seat.person .seg { margin-left: auto; }
+  .seat > .level, #watch-level { order: 5; flex-basis: 100%; }
+  .pick.level button { flex: 1; padding: 8px 10px; }
   .num-row { grid-template-columns: 1fr auto; }
   /* Scenarios: one line each; the picked one says what it is */
   .scenario-list { grid-template-columns: 1fr; gap: 4px; }
