@@ -1089,6 +1089,42 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       await browser.close();
     }
   });
+
+  // Bug report 21: "Settlers Of Sorrow" showed as "Settlers Of ..."
+  test(`${name}: long player names show whole, on a desktop and a phone`, async () => {
+    const names = ['Settlers Of Sorrow', 'Wwwwwwwwwwwwwwwwwwww', 'Nathan'];   // 20 letters is the most
+    const { id, key } = await (await fetch(base + '/api/games', { method: 'POST', body: JSON.stringify({
+      seats: [...names.map(n => ({ kind: 'person', name: n })), { kind: 'bot', level: 'hard' }], settings: {} }) })).json();
+    assert.ok(id, 'the game was made');
+    for (const viewport of [{ width: 2560, height: 1271 }, { width: 390, height: 844 }]) {
+      const { browser, page, errors } = await open(type, viewport);
+      try {
+        await page.goto(`${base}/?g=${id}#k=${key}`);
+        await page.waitForSelector('#players .player');
+        const cards = await page.$$eval('#players .player', l => l.map(li => {
+          const box = li.getBoundingClientRect();
+          const name = li.querySelector('strong');
+          const dot = li.querySelector('.dot').getBoundingClientRect();
+          return {
+            name: name.textContent,
+            cut: name.scrollWidth > name.clientWidth || name.scrollHeight > name.clientHeight,
+            inside: [...li.querySelectorAll('.player-top > *')].every(e => e.getBoundingClientRect().right <= box.right),
+            dot: [dot.width, dot.height],
+          };
+        }));
+        assert.equal(cards.length, 4);
+        for (const c of cards) {
+          assert.equal(c.cut, false, `${c.name} is cut off at ${viewport.width}`);
+          assert.equal(c.inside, true, `${c.name}'s row stays in its card at ${viewport.width}`);
+          assert.deepEqual(c.dot, [14, 14], `${c.name}'s dot stays round`);
+        }
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
+        assert.deepEqual(errors, []);
+      } finally {
+        await browser.close();
+      }
+    }
+  });
 }
 
 // Nothing registered (BROWSER=none, or a shard with nothing in it): node:test then never runs the

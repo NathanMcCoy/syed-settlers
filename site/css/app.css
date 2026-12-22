@@ -244,7 +244,9 @@ body.in-game h1 { font-size: 1.2rem; margin: 8px 0 6px; }
 .player.acting { outline: 2px solid var(--text); }
 .player.winner { outline: 3px solid #ffd400; }
 .player-top { display: flex; align-items: center; gap: 6px; }
-.player-top strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long name wraps, so it always shows whole (bug report 21) */
+.player-top strong { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+.player-top .dot, .player-top .tag, .player-top .renown { flex: none; }
 .player .tag { font-size: 0.75rem; color: var(--muted); }
 .player .renown { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
 .bar { height: 6px; border-radius: 3px; background: var(--line); margin: 5px 0 4px; overflow: hidden; }
