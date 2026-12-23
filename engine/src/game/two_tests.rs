@@ -198,3 +198,18 @@ fn two_player_box_games_never_get_stuck_and_greedy_finishes_them() {
         }
     }
 }
+
+// Four Islands and Wonders have small islands: both neutral Huts often didn't fit inland on the first
+// one, and the game failed to start
+#[test]
+fn two_player_games_start_on_every_sea_scenario() {
+    for scenario in 1..=9 {
+        let s = Settings::parse_for(&format!("sea=true;sea.scenario={scenario};variant.two=true"), 2).unwrap();
+        for seed in 0..60 {
+            let g = Game::new(&crate::island::generate(&s, &format!("q{seed}")).unwrap(), &s, 2, seed);
+            for n in NEUTRAL {
+                assert_eq!(g.corner_owner.iter().filter(|&&o| o == n).count(), 1, "scenario {scenario}, game {seed}: one Hut for neutral {n}");
+            }
+        }
+    }
+}

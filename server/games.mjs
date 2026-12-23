@@ -17,7 +17,10 @@ import { join as joinPath } from 'node:path';
 import { BOT_LEVELS } from '../site/js/engine.js';
 
 export const LIMITS = {
-  games: 200,              // most games at once; the oldest finished/idle one goes first
+  games: 200,              // most games at once; when full, a finished one or the longest idle makes room...
+  roomMs: 3600e3,          // ...but never one played in the last hour: then no new game can start
+  watchers: 50,            // most pages open on one game
+  backlog: 1024 * 1024,    // a page that stops reading its updates is let go at this many bytes waiting
   idleMs: 24 * 3600e3,     // a game nobody touched for a day is removed
   log: 300,                // recent moves kept for the page (bug report 12: 40 was too few; ~15 KB per update)
   nameLength: 20,
@@ -34,8 +37,10 @@ export const PACE = { min: 100, max: 10_000 };
 
 export const BOT_NAMES =['Coral', 'Kelp', 'Pebble', 'Driftwood', 'Heron', 'Lagoon'];
 
-// How long after a change a game is written (a busy bots-only game changes up to 10 times a second)
+// How long after a change a game is written (a busy bots-only game changes up to 10 times a second),
+// and how soon a save that failed (a full disk) is tried again
 export const SAVE_DELAY = 500;
+export const SAVE_RETRY = 30_000;
 
 export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_000 : 0, now = () => Date.now(), dataDir = null } = {}) {
   const games = new Map();
@@ -178,8 +183,26 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     game.timer = null;
     game.touched = now();
     const next = step ? nextBot(game) : null;
-    if (next) botMove(game, next.answering);
+    if (next) guarded(game, () => botMove(game, next.answering));
     else changed(game);   // every page shows the new pace; schedule picks up from here
+  }
+
+  // Something went wrong inside the engine for this game (a bug in the rules or a bot): this game ends
+  // here, its save is kept as <id>.json.failed to look into, and every other game carries on. Without
+  // this, one bad game stopped the whole server, and again at every restart.
+  function setAside(game, why) {
+    console.error(`game ${game.id} stopped, its save kept as ${game.id}.json.failed: ${why?.message ?? why}`);
+    clearTimeout(game.timer);
+    games.delete(game.id);
+    dirty.delete(game);
+    engine.free(game.engineId);
+    if (dataDir) try { renameSync(file(game.id), file(game.id) + '.failed'); } catch { /* never saved */ }
+    for (const l of game.listeners) l.res.end();   // the pages ask again, and are told it's gone
+  }
+
+  // Runs a step of this game; a failure inside it sets the game aside
+  function guarded(game, step) {
+    try { step(); } catch (e) { setAside(game, e); }
   }
 
   function act(id, key, move) {
@@ -189,7 +212,13 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     if (seat === null) throw Object.assign(new Error('that link has no seat in this game'), { status: 403 });
     if (typeof move !== 'string' || move.length > 40) throw new Error('a move is short text');
     const before = engine.view(game.engineId, null).phase;
-    engine.act(game.engineId, seat, move);
+    try {
+      engine.act(game.engineId, seat, move);
+    } catch (e) {
+      if (!(e instanceof WebAssembly.RuntimeError)) throw e;   // a move that isn't allowed: the reason
+      setAside(game, e);
+      throw Object.assign(new Error('something went wrong in this game, so it has stopped'), { status: 500 });
+    }
     record(game, seat, move, before);
     changed(game);
   }
@@ -239,16 +268,17 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     clearTimeout(saveTimer);
     saveTimer = null;
     for (const game of dirty) {
-      if (!games.has(game.id)) continue;
+      if (!games.has(game.id)) { dirty.delete(game); continue; }
       try {
         // A whole new file, then renamed over the old one: a crash mid-write never leaves half a save
         writeFileSync(file(game.id) + '.tmp', JSON.stringify(saved(game)));
         renameSync(file(game.id) + '.tmp', file(game.id));
+        dirty.delete(game);
       } catch (e) {
         console.error(`couldn't save game ${game.id}: ${e.message}`);
       }
     }
-    dirty.clear();
+    if (dirty.size && !stopped) (saveTimer = setTimeout(flush, SAVE_RETRY)).unref();
   }
 
   function saved(game) {
@@ -277,7 +307,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
       }
     }
     prune();
-    for (const game of games.values()) schedule(game);
+    for (const game of games.values()) guarded(game, () => schedule(game));
   }
 
   // What a bot does next, if anything: first answers to an open offer made to bots (one at a time, so
@@ -313,7 +343,7 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
       const waiting = v.offer.to.some(s => game.seats[s].kind === 'person' && v.offer.answers[s] === null);
       game.offerSince ??= now();
       if (waiting && now() - game.offerSince < offerWait) {
-        game.timer = setTimeout(() => { game.timer = null; schedule(game); }, Math.min(1000, offerWait));
+        game.timer = setTimeout(() => { game.timer = null; guarded(game, () => schedule(game)); }, Math.min(1000, offerWait));
         return;
       }
     } else {
@@ -322,13 +352,14 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     game.timer = setTimeout(() => {
       game.timer = null;
       if (!games.has(game.id)) return;
-      botMove(game, answering);
+      guarded(game, () => botMove(game, answering));
     }, game.delay ?? botDelay);
   }
 
   // Live updates: Server-Sent Events. Each listener gets its own seat's view.
   function listen(id, key, res) {
     const game = get(id);
+    if (game.listeners.size >= LIMITS.watchers) throw Object.assign(new Error('too many people have this game open'), { status: 503 });
     const listener = { seat: seatOf(game, key), res };
     game.listeners.add(listener);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
@@ -339,11 +370,13 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     res.on('close', () => {
       clearInterval(ping);
       game.listeners.delete(listener);
+      if (!games.has(game.id)) return;   // set aside: nothing left to show
       for (const l of game.listeners) send(l, snapshot(game, l.seat));
     });
   }
 
   function send(listener, data) {
+    if (listener.res.writableLength > LIMITS.backlog) return listener.res.destroy();   // it stopped reading
     listener.res.write(`data: ${JSON.stringify(data)}\n\n`);
   }
 
@@ -352,8 +385,8 @@ export function makeGames(engine, { botDelay = 700, offerWait = botDelay ? 20_00
     const t = now();
     for (const g of games.values()) if (t - g.touched > LIMITS.idleMs && g.listeners.size === 0) remove(g);
     if (games.size < LIMITS.games) return;
-    const list = [...games.values()].filter(g => g.listeners.size === 0);
     const over = g => engine.view(g.engineId, null).phase === 'over';
+    const list = [...games.values()].filter(g => g.listeners.size === 0 && (over(g) || t - g.touched > LIMITS.roomMs));
     list.sort((a, b) => (over(b) - over(a)) || a.touched - b.touched);
     if (list[0]) remove(list[0]);
   }

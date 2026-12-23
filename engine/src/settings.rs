@@ -126,7 +126,7 @@ settings! {
     longest_renown: u8 = 2, "titles.longestPath.renown", 0, 4, "Renown for Longest Path";
     most_pilots_min: u8 = 3, "titles.mostPilots.min", 1, 15, "Fewest Pilots played that can hold Most Pilots";
     most_pilots_renown: u8 = 2, "titles.mostPilots.renown", 0, 4, "Renown for Most Pilots";
-    pieces_path: u8 = 15, "pieces.path", 1, 40, "Paths each player has";
+    pieces_path: u8 = 15, "pieces.path", 3, 40, "Paths each player has";
     pieces_hut: u8 = 5, "pieces.hut", 2, 10, "Huts each player has";
     pieces_lodge: u8 = 4, "pieces.lodge", 0, 10, "Lodges each player has";
     pieces_ship: u8 = 15, "pieces.ship", 0, 40, "Ships each player has (the sea expansion)";

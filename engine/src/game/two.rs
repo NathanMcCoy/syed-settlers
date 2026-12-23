@@ -20,12 +20,17 @@ impl Game {
         if self.two() { 4 } else { self.players }
     }
 
-    // At the start: each neutral's Hut on a random spaced corner of the main island
+    // At the start: each neutral's Hut on a random spaced corner of the main island, away from the sea.
+    // Where the islands are small (Four Islands, Wonders) that can be full: then anywhere players may set up
     pub(super) fn place_neutrals(&mut self) {
         for n in NEUTRAL {
-            let spots: Vec<usize> = (0..self.corner_owner.len())
+            let corners = 0..self.corner_owner.len();
+            let mut spots: Vec<usize> = corners.clone()
                 .filter(|&c| self.spaced(c) && self.board.corner_region[c] == 0 && !self.board.graph.corner_hexes[c].iter().any(|&h| h != NONE && self.board.terrain[h as usize] == Terrain::Sea))
                 .collect();
+            if spots.is_empty() {
+                spots = corners.filter(|&c| self.spaced(c) && self.setup_spot(c)).collect();
+            }
             let c = *self.rng.pick(&spots);
             self.corner_owner[c] = n;
             self.corner_kind[c] = HUT;
