@@ -56,10 +56,29 @@ function body(req) {
     // answer); what's beyond the limit is never kept
     req.on('end', () => {
       if (size > 8192) return fail(Object.assign(new Error('too much data'), { status: 413 }));
-      try { ok(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch { fail(new Error('not JSON')); }
+      let data = null;
+      try { data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { /* refused below */ }
+      if (typeof data !== 'object' || data === null || Array.isArray(data)) return fail(new Error('not a JSON object'));
+      ok(data);
     });
     req.on('error', fail);
   });
+}
+
+// New games per visitor: 60 an hour, counted in memory (a restart forgets them). Behind the tunnel,
+// Cloudflare passes the visitor's own address.
+export const NEW_GAMES = { most: 60, ms: 3600e3 };
+function newGameLimit() {
+  const seen = new Map();   // address -> when it started games
+  return req => {
+    const who = req.headers['cf-connecting-ip'];
+    if (!who) return;   // not through the tunnel: this PC, or the tests
+    const t = Date.now();
+    const recent = (seen.get(who) || []).filter(x => x > t - NEW_GAMES.ms);
+    if (recent.length >= NEW_GAMES.most) throw Object.assign(new Error('too many new games from here; try again later'), { status: 429 });
+    seen.set(who, [...recent, t]);
+    if (seen.size > 5000) for (const [k, v] of seen) if (v.at(-1) <= t - NEW_GAMES.ms) seen.delete(k);
+  };
 }
 
 // The game API (server/games.mjs does the work):
@@ -74,7 +93,11 @@ async function api(req, res, path, games) {
   const key = new URLSearchParams(req.url.split('?')[1] || '').get('k');
   try {
     if (parts[1] !== 'games' || parts.length > 4) return json(res, 404, { error: 'not found' });
-    if (parts.length === 2 && req.method === 'POST') return json(res, 201, games.create(await body(req)));
+    if (parts.length === 2 && req.method === 'POST') {
+      const wanted = await body(req);
+      games.newGameFrom(req);
+      return json(res, 201, games.create(wanted));
+    }
     const id = parts[2];
     if (parts.length === 3 && req.method === 'GET') return json(res, 200, games.open(id, key));
     if (parts[3] === 'move' && req.method === 'POST') {
@@ -94,6 +117,11 @@ async function api(req, res, path, games) {
     }
     return json(res, 405, { error: 'method not allowed' });
   } catch (e) {
+    // A failure inside the engine itself is ours, not the visitor's
+    if (e instanceof WebAssembly.RuntimeError) {
+      console.error(e);
+      return json(res, 500, { error: 'something went wrong on the server' });
+    }
     return json(res, e.status || 400, { error: e.message });
   }
 }
@@ -121,6 +149,7 @@ export async function start({ port = 3000, host = '0.0.0.0', botDelay = 700, off
   });
   server.on('close', () => games.stop());
   server.games = games;
+  games.newGameFrom = newGameLimit();
   return new Promise(ok => server.listen(port, host, () => ok(server)));
 }
 

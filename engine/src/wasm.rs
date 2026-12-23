@@ -47,7 +47,7 @@ struct Live {
 
 thread_local! {
     static OUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static GAMES: RefCell<Vec<Option<Live>>> = const { RefCell::new(Vec::new()) };
+    static GAMES: RefCell<Vec<Option<Box<Live>>>> = const { RefCell::new(Vec::new()) };
 }
 
 fn text<'a>(p: *const u8, n: usize) -> Result<&'a str, String> {
@@ -55,11 +55,14 @@ fn text<'a>(p: *const u8, n: usize) -> Result<&'a str, String> {
     std::str::from_utf8(bytes).map_err(|_| "the input isn't UTF-8".to_string())
 }
 
+// The game is taken out of the list while `f` works on it. WebAssembly can't clean up after a panic, so
+// if a bug in the rules panicked with the list borrowed, every other game would be locked out too. This
+// way only the game that panicked is lost ("no game N").
 fn with_game<T>(id: u32, f: impl FnOnce(&mut Live) -> T) -> Result<T, String> {
-    GAMES.with(|g| match g.borrow_mut().get_mut(id as usize) {
-        Some(Some(live)) => Ok(f(live)),
-        _ => Err(format!("no game {id}")),
-    })
+    let mut live = GAMES.with(|g| g.borrow_mut().get_mut(id as usize).and_then(Option::take)).ok_or_else(|| format!("no game {id}"))?;
+    let result = f(&mut live);
+    GAMES.with(|g| g.borrow_mut()[id as usize] = Some(live));
+    Ok(result)
 }
 
 fn answer_result(r: Result<String, String>) -> usize {
@@ -74,7 +77,7 @@ pub unsafe extern "C" fn game_new(p: *const u8, n: usize) -> usize {
         let live = start(text(p, n)?)?;
         GAMES.with(|g| {
             let mut g = g.borrow_mut();
-            g.push(Some(live));
+            g.push(Some(Box::new(live)));
             Ok((g.len() - 1).to_string())
         })
     })())
@@ -124,7 +127,7 @@ pub unsafe extern "C" fn game_restore(p: *const u8, n: usize) -> usize {
         }
         GAMES.with(|g| {
             let mut g = g.borrow_mut();
-            g.push(Some(live));
+            g.push(Some(Box::new(live)));
             Ok((g.len() - 1).to_string())
         })
     })())
