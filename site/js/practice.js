@@ -5,6 +5,7 @@
 //   ?seed=...&players=4&seat=2   the same island, table and place (seat 0 places first)
 import { loadEngine } from './engine.js';
 import { islandSvg, el, point, CORNERS, TERRAIN_RESOURCE } from './board.js';
+import { piece } from './art.js';
 import { dots, verdict, snake, placeAdvice, hutReasons, hutStrengths, pathReasons, marketName, progress } from './openings.js';
 
 const $ = id => document.getElementById(id);
@@ -206,7 +207,7 @@ function drawPieces(v) {
   }));
   layers.buildings.replaceChildren(...v.buildings.map(([c, p]) => {
     const { x, y } = cornerAt(c);
-    const hut = el('circle', { cx: x, cy: y, r: 7.5, class: `building hut p${p}`, 'data-corner': c });
+    const hut = piece('hut', x, y, `building hut p${p}`, { 'data-corner': c });
     hut.append(el('title', {}, `${nameOf(p)}: Hut`));
     return hut;
   }));
@@ -254,7 +255,7 @@ function rankMarks(choice) {
   const out = [];
   if (choice.pick) {
     const { x, y } = at(choice.pick);
-    out.push(choice.kind === 'path' ? shapeFor(choice.pick, `road p${game.seat}`) : el('circle', { cx: x, cy: y, r: 7.5, class: `building hut p${game.seat}` }));
+    out.push(choice.kind === 'path' ? shapeFor(choice.pick, `road p${game.seat}`) : piece('hut', x, y, `building hut p${game.seat}`));
     out.push(el('circle', { cx: x, cy: y, r: 14, class: 'your-pick', 'data-yours': choice.pick.move }));
   }
   choice.top.slice(0, 3).forEach((o, i) => {

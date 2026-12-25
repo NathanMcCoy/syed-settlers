@@ -8,6 +8,7 @@
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/game.css">
   <!-- The bug button (only in browsers that opened the site with ?bugs=on): a picture and a note,
        sent through bugs.pacificfish.ca to the admin site's Bug reports. Same file as the admin site's bugreport.js. -->
   <script src="/js/bugreport.js" data-app="settlers" data-endpoint="https://bugs.pacificfish.ca/api/bugs"></script>
@@ -121,6 +122,8 @@
             <p id="toast" class="toast" role="status" hidden></p>
             <!-- Each roll, big over the board for a moment (bug report 10); the toast above says it for screen readers -->
             <div id="roll-show" class="roll-show" aria-hidden="true" hidden></div>
+            <!-- News across the board (a title taken, a project played); the log says it for screen readers -->
+            <div id="callouts" class="callouts" aria-hidden="true"></div>
           </div>
         </div>
         <aside class="side">
@@ -136,6 +139,7 @@
             </div>
           </div>
 
+          <div class="dock">
           <div class="tabs" role="tablist" aria-label="Actions">
             <button type="button" role="tab" id="tab-build" data-tab="build" aria-controls="panel-build">Build</button>
             <button type="button" id="tab-trade" class="tab-window" data-tab="trade" aria-haspopup="dialog">Trade <span id="trade-badge" class="badge" hidden>!</span></button>
@@ -184,12 +188,14 @@
             </div>
             <p id="invite-open" class="note"></p>
           </div>
+          </div>
         </aside>
       </div>
       <!-- What you have to answer before the game goes on (roll, lose cards, who to steal from...), in the
            middle of the screen. play.js (placeChoices) moves #choices in here from the turn bar. Not modal:
            your hand and projects stay usable behind it. -->
       <section id="ask" class="ask" role="dialog" aria-labelledby="ask-title" aria-describedby="ask-text" hidden>
+        <div id="ask-dice" class="ask-dice" aria-hidden="true" hidden></div>
         <h2 id="ask-title"></h2>
         <p id="ask-text"></p>
         <div id="ask-choices"></div>
@@ -268,6 +274,7 @@
       </dialog>
       <!-- The end of the game, announced (bug report 13); once per game in this browser -->
       <dialog id="game-over" class="game-over" aria-labelledby="game-over-title">
+        <canvas id="confetti" class="confetti" aria-hidden="true"></canvas>
         <div id="game-over-trophy" class="trophy" aria-hidden="true">🏆</div>
         <h2 id="game-over-title"></h2>
         <p id="game-over-text" class="game-over-text"></p>
@@ -279,5 +286,7 @@
       </dialog>
     </section>
   </main>
+  <!-- Cards in flight (fx.js): over everything, never in the way of a click -->
+  <div id="fx" class="fx" aria-hidden="true"></div>
 </body>
 </html>
