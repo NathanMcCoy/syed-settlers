@@ -692,6 +692,24 @@ function applyRevealed(v) {
 function drawPieces(v, before) {
   const had = new Set(before ? [...before.roads.map(r => `e${r[0]}:${r[2]}`), ...before.buildings.map(b => `c${b[0]}:${b[2]}`)] : []);
   const glow = k => (before && !had.has(k) ? ' new' : '');
+  const road = ([e, p, kind]) => {
+    const broken = (v.damaged ?? []).includes(e) ? ' damaged' : '';
+    const bridge = (v.rivers?.bridges ?? []).includes(e);
+    const war = (v.warships ?? []).includes(e) ? ' warship' : '';
+    const cls = `${kind === 2 ? ' ship' : ''}${bridge ? ' bridge' : ''}${war}${broken} p${p}`;
+    return [`e${e}${cls}`, () => {
+      const [a, b] = edgeEnds(e);
+      const fresh = glow(`e${e}:${kind}`);
+      const ends = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+      const g = el('g');
+      const line = el('line', { ...ends, class: `road${cls}${fresh}`, 'data-edge': e });
+      if (fresh && kind !== 2 && !broken) line.setAttribute('pathLength', 1);   // (it's drawn from end to end)
+      line.append(el('title', {}, `${nameOf(p)}'s ${bridge ? 'bridge' : kind === 2 ? 'ship' : 'Path'}`));
+      g.append(line);
+      if (kind === 2) g.append(piece('ship', (a.x + b.x) / 2, (a.y + b.y) / 2 - 2, `figure p${p}${fresh}`));
+      return g;
+    }];
+  };
   // A piece that hasn't changed stays exactly where it is on the page: taking it off and putting it back,
   // even the same element, would play its dropping-in again
   const kept = (layer, pieces) => {
@@ -704,25 +722,26 @@ function drawPieces(v, before) {
     }
     for (const gone of old.values()) gone.remove();
   };
-  kept(layers.roads, v.roads.map(([e, p, kind]) => {
-    const broken = (v.damaged ?? []).includes(e) ? ' damaged' : '';
-    const bridge = (v.rivers?.bridges ?? []).includes(e);
-    const war = (v.warships ?? []).includes(e) ? ' warship' : '';
-    const cls = `${kind === 2 ? ' ship' : ''}${bridge ? ' bridge' : ''}${war}${broken} p${p}`;
-    return [`e${e}${cls}`, () => {
-      const [a, b] = edgeEnds(e);
-      const fresh = glow(`e${e}:${kind}`);
-      const ends = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
-      const g = el('g');
-      if (kind !== 2) g.append(el('line', { ...ends, class: `road-edge${bridge ? ' bridge' : ''}` }));
-      const line = el('line', { ...ends, class: `road${cls}${fresh}`, 'data-edge': e });
-      if (fresh && kind !== 2 && !broken) line.setAttribute('pathLength', 1);   // (it's drawn from end to end)
-      line.append(el('title', {}, `${nameOf(p)}'s ${bridge ? 'bridge' : kind === 2 ? 'ship' : 'Path'}`));
-      g.append(line);
-      if (kind === 2) g.append(piece('ship', (a.x + b.x) / 2, (a.y + b.y) / 2 - 2, `figure p${p}${fresh}`));
-      return g;
-    }];
-  }));
+  // Each player's white borders lie under all of their Paths, so Paths that meet join into one shape; between
+  // two players the border stays
+  const owners = new Set([...v.roads.map(r => String(r[1])), ...[...layers.roads.children].map(g => g.dataset.owner)]);
+  for (const owner of owners) {
+    let g = layers.roads.querySelector(`[data-owner="${owner}"]`);
+    if (!g) {
+      g = el('g', { 'data-owner': owner });
+      g.append(el('g', { class: 'borders' }), el('g', { class: 'lines' }));
+      layers.roads.append(g);
+    }
+    const own = v.roads.filter(r => String(r[1]) === owner);
+    kept(g.firstElementChild, own.filter(r => r[2] !== 2).map(([e]) => {
+      const bridge = (v.rivers?.bridges ?? []).includes(e) ? ' bridge' : '';
+      return [`e${e}${bridge}`, () => {
+        const [a, b] = edgeEnds(e);
+        return el('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `road-edge${bridge}` });
+      }];
+    }));
+    kept(g.lastElementChild, own.map(road));
+  }
   kept(layers.buildings, v.buildings.map(([c, p, kind]) => {
     const name = kind === 2 ? 'lodge' : 'hut';
     return [`c${c}:${kind}:${p}`, () => {

@@ -1102,7 +1102,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       await page.evaluate(() => {
         window.drops = {};
         document.addEventListener('animationstart', e => {
-          const piece = e.target.closest('.layer-buildings > *, .layer-roads > *');
+          const piece = e.target.closest('.layer-buildings > *, .layer-roads .lines > *');
           if (piece) window.drops[piece.dataset.key] = (window.drops[piece.dataset.key] ?? 0) + 1;
         });
       });
@@ -1110,7 +1110,7 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       for (let n = 1; n <= 8; n++) {
         const { toAct } = await view('');
         await fetch(`${fastBase}/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k: keys[toAct], move: (await view(keys[toAct])).legal[0] }) });
-        await page.waitForFunction(k => document.querySelectorAll('.layer-buildings > *, .layer-roads > *').length === k, n);
+        await page.waitForFunction(k => document.querySelectorAll('.layer-buildings > *, .layer-roads .lines > *').length === k, n);
         await page.waitForTimeout(120);
       }
       const drops = await page.evaluate(() => window.drops);
