@@ -1,0 +1,250 @@
+/* The game: the table (a window-filling sea with the island in the middle), the cards, and what moves.
+   Wide windows get the table: players on the left, your hand under the island, building on the right.
+   Narrower ones (tablets, phones) stack it all and scroll. */
+
+/* ---------- The sea behind everything ---------- */
+body { --deep: #2a78a8; --mid: #4aa3cc; background: radial-gradient(circle at 45% 42%, #6cc0df 0, var(--mid) 34%, var(--deep) 100%) fixed; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) body { --deep: #0c2536; --mid: #17445f; background: radial-gradient(circle at 45% 42%, #22607f 0, var(--mid) 36%, var(--deep) 100%) fixed; } }
+body::before { content: ""; position: fixed; inset: -80px -160px; z-index: -1; pointer-events: none; opacity: .22; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='80'%3E%3Cg fill='none' stroke='white' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M10 20q8-7 16 0t16 0'/%3E%3Cpath d='M92 58q8-7 16 0t16 0'/%3E%3C/g%3E%3C/svg%3E"); }
+/* (The waves hold still: drifting across the whole window took WebKit from 60 to 16 frames a second) */
+body.in-game .t-sea { fill: rgba(255, 255, 255, .07); stroke: rgba(255, 255, 255, .13); stroke-width: 1; }
+/* A table, not a text: dragging never selects words (the log and the invite link still can be) */
+body.in-game { -webkit-user-select: none; user-select: none; }
+.in-game input, .in-game .log { -webkit-user-select: text; user-select: text; }
+body.in-game h1 { font-size: 1.15rem; margin: 0; }
+body.in-game h1 a { color: #fff; text-shadow: 0 1px 3px rgba(0, 30, 50, .5); }
+body.in-game header .sub { display: none; }
+
+/* New game, on the same sea */
+body:not(.in-game) header { max-width: 792px; padding-top: 14px; }
+body:not(.in-game) header h1 { font-size: 2.3rem; font-weight: 800; letter-spacing: -.01em; }
+body:not(.in-game) header, body:not(.in-game) header a, .setup > .note, .setup > .note a { color: #fff; text-shadow: 0 1px 3px rgba(0, 30, 50, .55); }
+body:not(.in-game) header .sub { color: #fff; margin-bottom: 18px; }
+.setup .step, .setup .mode-switch button, .practice-link { box-shadow: var(--shadow); }
+.setup > .error { padding: 0 14px; border-radius: 10px; background: var(--panel); }
+.setup > .error:not(:empty) { padding: 10px 14px; }
+.choice, .mode-switch button { transition: transform .15s, border-color .15s; }
+.choice:hover, .mode-switch button:hover { transform: translateY(-2px); }
+@media (min-width: 561px) { .choices-grid { grid-template-columns: 1fr 1fr; } }
+
+/* ---------- The table ---------- */
+body.in-game header, body.in-game main { max-width: none; }
+.in-game .panel, .in-game .turnbar { border-color: transparent; }
+.side .hand-box { min-width: 0; }
+.board svg { overflow: visible; }
+@media (min-width: 1000px) {
+  body.in-game { height: 100dvh; min-height: 560px; overflow-x: hidden; }
+  body.in-game header { position: absolute; left: 16px; top: 12px; padding: 0; z-index: 2; }
+  body.in-game main { height: 100%; padding: 12px 16px; }
+  body.in-game #game { height: 100%; }
+  body.in-game .table { height: 100%; gap: 10px 16px; align-items: stretch;
+    grid-template: "players turn dock" auto "players pace dock" auto "players error dock" auto "players board dock" minmax(0, 1fr) "players hand dock" auto / 214px minmax(0, 1fr) 316px; }
+  body.in-game .main-col, body.in-game .side { display: contents; }
+  body.in-game .turnbar { grid-area: turn; }
+  body.in-game .pace { grid-area: pace; margin: 0; }
+  body.in-game #move-error { grid-area: error; }
+  body.in-game .board-wrap { grid-area: board; min-height: 0; }
+  body.in-game .board, body.in-game #board svg { height: 100%; max-height: none; }
+  body.in-game #hand-box { grid-area: hand; margin: 0; }
+  body.in-game .players { grid-area: players; margin: 34px 0 0; padding: 4px; align-self: start; max-height: calc(100% - 34px); overflow: auto; grid-template-columns: minmax(0, 1fr); }
+  body.in-game .dock { grid-area: dock; min-height: 0; display: flex; flex-direction: column; }
+  body.in-game .tab-panel { overflow: auto; min-height: 0; margin: 0; }
+  body.in-game .log { max-height: calc(100dvh - 130px); }
+}
+@media (min-width: 1500px) { body.in-game .table { grid-template-columns: 250px minmax(0, 1fr) 350px; } }
+@media (max-width: 999px) {
+  body.in-game header { padding-top: 8px; }
+  body.in-game .table { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  body.in-game .side { display: flex; flex-direction: column; }
+  body.in-game #hand-box { order: -1; }
+  /* The bar's buttons stay at the bottom of the screen, also while you're down at your hand and the shop */
+  body.in-game .turnbar .choices:not(:empty) { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; justify-content: flex-end; max-height: 40vh; overflow: auto; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)) 52px; background: var(--panel); border-top: 2px solid var(--go); box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.3); }
+  body.in-game { padding-bottom: 84px; }
+}
+
+/* The turn bar: one line over the island */
+.in-game .turnbar { min-height: 62px; border-radius: 16px; box-shadow: var(--shadow); transition: background-color .3s, border-color .3s; }
+.in-game .turnbar .choices > button { border-radius: 12px; }
+.in-game .choices .primary, .in-game .use { box-shadow: 0 3px 0 var(--go-edge); }
+.in-game .choices .primary:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--go-edge); }
+.in-game .pace { background: var(--panel); border-style: solid; border-color: transparent; border-radius: 14px; }
+.in-game #move-error:not(:empty) { margin: 0; padding: 8px 14px; border-radius: 10px; background: var(--panel); font-weight: 600; }
+
+/* ---------- Players ---------- */
+.players { list-style: none; padding: 0; margin: 0 0 10px; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.player { position: relative; padding: 8px 10px; border-radius: 14px; background: var(--panel); box-shadow: var(--shadow); border-left: 5px solid var(--who); }
+.player.p0 { --who: var(--p0); } .player.p1 { --who: var(--p1); } .player.p2 { --who: var(--p2); }
+.player.p3 { --who: var(--p3); } .player.p4 { --who: var(--p4); } .player.p5 { --who: var(--p5); }
+.player.acting { outline: 3px solid var(--go); background: color-mix(in srgb, var(--go) 16%, var(--panel)); }
+.player.winner { outline: 3px solid var(--go); }
+.player-top { display: flex; align-items: center; gap: 6px; }
+/* A long name wraps, so it always shows whole (bug report 21) */
+.player-top strong { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+.player-top .dot, .player-top .tag, .player-top .renown { flex: none; }
+.player .tag { font-size: 0.75rem; color: var(--muted); }
+.player .renown { margin-left: auto; font-weight: 800; font-variant-numeric: tabular-nums; }
+.bar { height: 7px; border-radius: 4px; background: var(--line); margin: 6px 0; overflow: hidden; }
+.bar .fill { height: 100%; border-radius: 4px; background: var(--who); }
+.player .info { display: flex; flex-wrap: wrap; gap: 4px; color: var(--muted); font-size: 0.78rem; }
+.fact { padding: 1px 7px; border-radius: 8px; background: var(--bg); white-space: nowrap; }
+.player.open-seat strong { color: var(--muted); font-style: italic; font-weight: 500; }
+
+/* ---------- Your hand: real cards ---------- */
+#hand-box { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 18px; align-items: center; padding: 10px 16px; border-radius: 16px; }
+#hand-box > h2 { display: none; }
+.hand { grid-row: 1 / span 3; list-style: none; padding: 0; margin: 0; display: flex; gap: 9px; }
+.hand .card { position: relative; width: 58px; height: 80px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 1px; padding: 5px 2px; border: 2px solid rgba(255, 255, 255, .85); border-radius: 10px; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); transition: transform .18s ease-out; }
+.hand .card .icon { width: 32px; height: 32px; margin: auto; }
+.hand .card span { font-size: .72rem; line-height: 1.2; }
+.hand .card b { position: absolute; top: -8px; right: -8px; min-width: 25px; height: 25px; padding: 0 5px; border-radius: 13px; background: #17242e; color: #fff; border: 2px solid #fff; font-size: .95rem; line-height: 21px; text-align: center; }
+/* More of a kind: a thicker pile */
+.hand .card[data-stack="2"] { box-shadow: 0 1px 4px rgba(0, 0, 0, .35), 3px 3px 0 -1px #fff, 4px 4px 0 -1px rgba(0, 0, 0, .3); }
+.hand .card[data-stack="3"], .hand .card[data-stack="4"] { box-shadow: 0 1px 4px rgba(0, 0, 0, .35), 3px 3px 0 -1px #fff, 4px 4px 0 -1px rgba(0, 0, 0, .3), 6px 6px 0 -1px #fff, 7px 7px 0 -1px rgba(0, 0, 0, .3); }
+.hand .card:not([data-stack="0"]):hover { transform: translateY(-6px); }
+.hand .card[data-stack="0"] { opacity: .38; box-shadow: none; }
+.hand .card[data-stack="0"] b { visibility: hidden; }
+.card.r0 { background: linear-gradient(#5aa863, #3b7f45); } .card.r1 { background: linear-gradient(#c3ccd6, #97a2ae); }
+.card.r2 { background: linear-gradient(#f8dc83, #e4b83f); } .card.r3 { background: linear-gradient(#a85c33, #8a431f); } .card.r4 { background: linear-gradient(#b7e09a, #7fbd58); }
+/* Eight kinds (the city expansion): smaller cards, so the words beside them have room */
+@media (min-width: 1000px) {
+  .hand:has(.card:nth-child(6)) { gap: 7px; }
+  .hand:has(.card:nth-child(6)) .card { width: 45px; height: 68px; }
+  .hand:has(.card:nth-child(6)) .card .icon { width: 26px; height: 26px; }
+  .hand:has(.card:nth-child(6)) .card span { font-size: .64rem; }
+}
+#hand-box .note { margin: 2px 0; line-height: 1.3; }
+#hand-limit.warn { color: var(--strong); font-weight: 600; }
+.my-projects { margin-top: 6px; }
+.my-projects h2 { display: none; }
+.my-projects ul { list-style: none; padding: 2px; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; max-height: 108px; overflow: auto; }
+.my-project { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border: 1px solid var(--line); border-left: 5px solid #6b4aa0; border-radius: 10px; background: var(--bg); font-size: .88rem; }
+.my-project .text { display: flex; flex-direction: column; }
+.my-project .use { flex: none; background: var(--go); color: #1d2228; border-color: var(--go-edge); font-weight: 700; }
+.my-project .when { font-size: 0.75rem; color: var(--muted); }
+.my-project.lighthouse { border-left-color: var(--go); }
+@media (max-width: 999px) {
+  #hand-box { grid-template-columns: minmax(0, 1fr); padding: 14px 12px 10px; }
+  .hand { grid-row: auto; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+  .hand .card { flex: 1; min-width: 0; max-width: 76px; }
+}
+@media (max-width: 560px) { .hand:has(.card:nth-child(6)) { gap: 5px; } .hand:has(.card:nth-child(6)) .card { height: 60px; } .hand:has(.card:nth-child(6)) .card span { display: none; } }
+
+/* ---------- The dock: Build, Trade, Projects, City, Log, Invite ---------- */
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 5px; margin: 0 0 8px; border-radius: 14px; background: var(--panel); box-shadow: var(--shadow); }
+.tabs button { flex: 1 1 auto; padding: 7px 9px; border: none; border-radius: 10px; background: none; color: var(--muted); font-size: .95rem; }
+.tabs [role="tab"]:hover { background: var(--bg); }
+.tabs [role="tab"][aria-selected="true"] { background: var(--bg); color: var(--text); font-weight: 700; }
+.tabs .tab-window { background: var(--sea); color: #fff; font-weight: 700; }
+.tabs .badge { padding: 0 5px; background: var(--strong); color: #fff; }
+.tab-panel > div + div { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+.in-game #panel-build { padding: 8px; }
+.shop { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.shop-item { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 1px 10px; align-items: center; padding: 8px; border-radius: 12px; user-select: none; -webkit-user-select: none; transition: background-color .15s; }
+.shop-item .piece-icon { grid-column: 1; grid-row: 1 / span 3; width: 46px; height: 46px; padding: 3px; border-radius: 12px; background: var(--bg); transition: transform .18s; }
+.shop-item strong, .shop-item .note, .shop-item .cost-chips { grid-column: 2; }
+.shop-item strong { font-size: 1rem; }
+.shop-item .note { margin: 0; font-size: .78rem; line-height: 1.25; }
+.shop-item .cost-chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.shop-item button { grid-column: 3; grid-row: 1 / span 3; }
+.shop-item .why { grid-column: 2 / span 2; font-size: 0.76rem; color: var(--muted); }
+.shop-item .why:empty { display: none; }
+.shop-item .chip { position: relative; padding: 2px 3px; border-radius: 7px; border: 1px solid rgba(0, 0, 0, .15); line-height: 1; }
+.shop-item .chip .icon { width: 17px; height: 17px; vertical-align: top; }
+.shop-item .chip.short { opacity: 0.32; filter: grayscale(.6); }
+.shop-item:not(.ready) strong, .shop-item:not(.ready) .piece-icon { opacity: .6; }
+.shop-item.ready { cursor: pointer; background: color-mix(in srgb, var(--go) 13%, transparent); }
+.shop-item.ready:has([data-build]) .piece-icon { cursor: grab; }
+.shop-item.ready:hover { background: color-mix(in srgb, var(--go) 26%, transparent); }
+.shop-item.ready:hover .piece-icon { transform: scale(1.12) rotate(-4deg); }
+.shop-item.ready button { background: var(--go); color: #1d2228; border-color: var(--go-edge); font-weight: 700; }
+.shop-item.picked { outline: 3px solid var(--go); }
+.stepper.card .icon { margin-right: 3px; }
+.tile .icon { width: 28px; height: 28px; }
+.compose .stepper { justify-content: space-between; padding: 4px; border-radius: 10px; }
+#deal-to { gap: 12px; }
+
+/* ---------- The question in the middle ---------- */
+.ask { width: min(380px, calc(100vw - 24px)); }
+.ask-dice { display: flex; justify-content: center; gap: 12px; margin-bottom: 8px; }
+.ask-dice .die { width: 44px; height: 44px; border-radius: 11px; padding: 6px; animation: jiggle 1.6s ease-in-out infinite; }
+.ask-dice .die + .die { animation-delay: .25s; }
+.ask .choices > button.card { display: inline-flex; align-items: center; gap: 6px; }
+@keyframes jiggle { 0%, 60%, 100% { transform: rotate(0); } 70% { transform: rotate(-12deg) translateY(-4px); } 85% { transform: rotate(10deg); } }
+
+/* ---------- The roll, big over the board for a moment (bug report 10); never takes a click ---------- */
+.roll-show { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 5; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.roll-dice { display: flex; gap: 26px; }
+.die.big { display: block; width: 84px; height: 84px; padding: 0; border: none; background: none; perspective: 700px; filter: drop-shadow(0 12px 9px rgba(0, 20, 35, .45)); }
+.cube { position: relative; display: block; width: 100%; height: 100%; transform-style: preserve-3d; --half: 42px; }
+.die .face { position: absolute; inset: 0; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); padding: 13px; border-radius: 15px; background: linear-gradient(135deg, #fffdf6, #ece3cf); box-shadow: inset 0 0 0 2px rgba(150, 125, 80, .35); backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.face-1 { transform: translateZ(var(--half)); } .face-6 { transform: rotateY(180deg) translateZ(var(--half)); }
+.face-3 { transform: rotateY(90deg) translateZ(var(--half)); } .face-4 { transform: rotateY(-90deg) translateZ(var(--half)); }
+.face-5 { transform: rotateX(90deg) translateZ(var(--half)); } .face-2 { transform: rotateX(-90deg) translateZ(var(--half)); }
+/* Landed: only the rolled face, drawn flat, so what shows can't depend on how a browser stacks the cube's sides
+   (WebKit once showed the back). The scale is how much nearer the front of the cube is. */
+.landed .cube { transform: scale(1.064) !important; }
+.landed .die .face { transform: none; visibility: hidden; }
+.landed .die .face.front { visibility: visible; }
+.die.big .pip, .die.big .spot { margin: 2.5px; border-radius: 50%; background: #1d2228; }
+.roll-total, .roll-who { visibility: hidden; }
+.roll-total { min-width: 92px; padding: 4px 20px 8px; border-radius: 22px; background: var(--who, #17242e); color: #fff; font: 900 54px/1 ui-rounded, system-ui, sans-serif; text-align: center; box-shadow: 0 6px 20px rgba(0, 20, 35, .4), inset 0 0 0 3px rgba(255, 255, 255, .85); }
+.roll-total.p0 { --who: var(--p0); } .roll-total.p1 { --who: var(--p1); } .roll-total.p2 { --who: #c56d00; }
+.roll-total.p3 { --who: var(--p3); } .roll-total.p4 { --who: #217a3b; } .roll-total.p5 { --who: var(--p5); }
+.roll-show.seven .roll-total { --who: #a11616; }
+.roll-who { padding: 3px 14px; border-radius: 12px; background: rgba(12, 28, 40, .85); color: #fff; font-weight: 700; white-space: nowrap; }
+.roll-show.landed .roll-total, .roll-show.landed .roll-who { visibility: visible; animation: land 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.roll-show.leaving { opacity: 0; transition: opacity 0.4s; }
+@keyframes land { from { transform: scale(1.5); opacity: 0; } }
+@media (max-width: 600px) { .roll-show { top: 54%; } .roll-dice { gap: 16px; } .die.big { width: 56px; height: 56px; } .cube { --half: 28px; } .die .face { padding: 8px; border-radius: 10px; } .roll-total { min-width: 64px; font-size: 36px; } }
+/* While they tumble, nothing else gives the number away */
+.dice, .toast { transition: opacity .2s; }
+body[data-rolling] .dice, body[data-rolling] .toast { opacity: 0; }
+.in-game .toast { border-radius: 14px; white-space: normal; width: max-content; }
+
+/* ---------- On the board ---------- */
+.layer-ghost, .layer-fx { pointer-events: none; }
+.layer-ghost { opacity: .75; }
+.fx-ring { fill: none; stroke: #fff; stroke-width: 1.6; transform-box: fill-box; transform-origin: center; }
+.fx-shine { fill: #fff6c4; }
+.token.flash { animation: flash 3.2s ease-out .85s; }   /* once the dice have landed; still lit after they've gone */
+@keyframes flash { 0%, 70% { fill: #ffd400; stroke: #ffd400; stroke-width: 5; } 100% { fill: #fffaf0; stroke-width: 1; } }
+.piece { transform-box: fill-box; transform-origin: 50% 100%; }
+.new > .piece { animation: drop .6s cubic-bezier(.4, 0, .7, 1) both; }
+@keyframes drop { 0% { transform: translateY(-46px) scale(1.25); opacity: 0; } 45% { transform: translateY(0) scale(1.12, .78); opacity: 1; } 65% { transform: translateY(-7px) scale(.96, 1.08); } 82% { transform: translateY(0) scale(1.05, .94); } 100% { transform: none; } }
+.road.new[pathLength] { animation: lay .5s ease-out both; }
+@keyframes lay { from { stroke-dasharray: 0 1; } to { stroke-dasharray: 1 0; } }
+.squall-arms { transform-origin: 0 0; animation: turn 9s linear infinite; }
+@keyframes turn { to { transform: rotate(-360deg); } }
+.boat, .cart, .storm, .pirate, .fleet { will-change: transform; }
+/* Lit spots breathe; their size never changes, so they're easy to hit */
+.target { animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 50% { fill-opacity: .4; stroke-opacity: .55; } }
+.target:hover, .target:focus, .target.near { animation: none; fill-opacity: 1; stroke: var(--go); stroke-opacity: 1; }
+.target.hex-target:hover, .target.hex-target:focus { fill-opacity: .4; }
+/* (the piece's preview is under the spot, so a spot under the pointer clears) */
+.target.corner:not(.from):hover, .target.corner.near, .target.corner:not(.from):focus { fill-opacity: 0; }
+.target.edge:not(.from):hover, .target.edge.near { stroke-opacity: .15; }
+
+/* ---------- Cards in flight, and news ---------- */
+.fx { position: fixed; inset: 0; z-index: 30; pointer-events: none; overflow: hidden; }
+.flyer { position: absolute; left: 0; top: 0; width: 34px; height: 34px; padding: 4px; border-radius: 9px; background: #fffdf6; box-shadow: 0 4px 12px rgba(0, 20, 35, .4), inset 0 0 0 1.5px rgba(120, 90, 40, .35); }
+.flyer .icon { display: block; width: 100%; height: 100%; }
+.floater { position: absolute; left: 0; top: 0; padding: 1px 9px; border-radius: 10px; font-weight: 800; color: #fff; background: #217a3b; white-space: nowrap; }
+.floater.bad { background: #a11616; }
+.held-piece { position: absolute; left: 0; top: 0; filter: drop-shadow(0 10px 8px rgba(0, 20, 35, .45)); }
+.held-piece .piece-icon { display: block; width: 74px; height: 74px; }
+.held-piece.snapped { opacity: 0; }
+body.dragging, body.dragging * { cursor: grabbing !important; }
+.callouts { position: absolute; left: 0; right: 0; bottom: 6%; z-index: 4; display: flex; justify-content: center; pointer-events: none; }
+.callout { padding: 9px 30px; border-radius: 14px; background: var(--who, #17242e); color: #fff; font-weight: 800; font-size: 1.25rem; text-align: center; box-shadow: 0 6px 22px rgba(0, 20, 35, .45), inset 0 0 0 2.5px rgba(255, 255, 255, .8); }
+.callout.p0 { --who: var(--p0); } .callout.p1 { --who: var(--p1); } .callout.p2 { --who: #c56d00; }
+.callout.p3 { --who: var(--p3); } .callout.p4 { --who: #217a3b; } .callout.p5 { --who: var(--p5); }
+.confetti { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+
+/* Less motion, when the device asks for it (fx.js also stops the rest) */
+@media (prefers-reduced-motion: reduce) {
+  .squall-arms, .target, .token.flash, .new > .piece, .road.new[pathLength], .ask-dice .die, .roll-show.landed .roll-total, .roll-show.landed .roll-who { animation: none; }
+  .token.flash { fill: #ffd400; }
+  .roll-show.leaving { transition: none; }
+}

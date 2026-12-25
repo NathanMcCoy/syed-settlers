@@ -116,7 +116,7 @@ const legend = ['forest', 'quarry', 'fields', 'mine', 'paddy', 'dunes', 'sea'].m
 const squallKey = document.createElement('li');
 squallKey.textContent = 'Dashed ring: the squall · red numbers: 6 and 8';
 const marketKey = document.createElement('li');
-marketKey.textContent = 'Tags on the coast: markets. "3:1 any": 3 of one resource for 1 of anything. "2:1 Stone": 2 Stone for 1 of anything. Use one with a Hut or Lodge on either corner of its edge.';
+marketKey.textContent = 'Signs on the coast: markets. "3:1 any": 3 of one resource for 1 of anything. "2:1" with a picture: 2 of that resource for 1 of anything. Use one with a Hut or Lodge on either corner of its edge.';
 $('legend').replaceChildren(...legend, squallKey, marketKey);
 
 const refresh = () => {

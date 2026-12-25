@@ -452,17 +452,17 @@ for (const [name, type] of Object.entries(BROWSERS)) {
   test(`${name}: the squall's dashes fit its circle, and the log reads oldest first from move 1`, async () => {
     const { browser, page, errors } = await open(type);
     try {
-      // Moves made through the API (whatever the dice), so the page opens on a log longer than the old 12
+      // Moves made through the API (whatever the dice), so the page opens on a log longer than the window (it was 12 lines once)
       const { id, seat, key } = await (await fetch(fastBase + '/api/games', { method: 'POST', body: JSON.stringify({ seats: [{ kind: 'person', name: 'Tester' }, { kind: 'bot' }] }) })).json();
       let g;
       for (let i = 0; i < 400; i++) {
         g = await (await fetch(`${fastBase}/api/games/${id}?k=${key}`)).json();
-        if (g.log.length > 20 || g.view.phase === 'over') break;
+        if (g.log.length > 60 || g.view.phase === 'over') break;
         if (g.view.toAct !== seat) { await new Promise(r => setTimeout(r, 5)); continue; }
         const legal = g.view.legal;
         await fetch(`${fastBase}/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k: key, move: legal.find(m => m === 'roll') ?? legal.find(m => m === 'end') ?? legal[0] }) });
       }
-      assert.ok(g.log.length > 20, `played past 20 moves (${g.log.length})`);
+      assert.ok(g.log.length > 60, `played past 60 moves (${g.log.length})`);
       await page.goto(`${fastBase}/?g=${id}#k=${key}`);
       await page.waitForSelector('#board svg circle.squall');
       const fit = await page.evaluate(() => {
@@ -1089,6 +1089,101 @@ for (const [name, type] of Object.entries(BROWSERS)) {
       await browser.close();
     }
   });
+
+  test(`${name}: a piece dragged from the shop snaps to a lit spot and is built; dropped back on the shop it isn't`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      // Two people, so nobody else moves while we drag: whoever places first is us or a friend placed through the API
+      const { id, seat, key, invites } = await (await fetch(fastBase + '/api/games', { method: 'POST', body: JSON.stringify({ seats: [{ kind: 'person', name: 'Tester' }, { kind: 'person', name: 'Friend' }] }) })).json();
+      const view = async k => (await (await fetch(`${fastBase}/api/games/${id}?k=${k}`)).json()).view;
+      for (let i = 0; i < 4 && (await view('')).toAct !== seat; i++) {
+        await fetch(`${fastBase}/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k: invites[0].key, move: (await view(invites[0].key)).legal[0] }) });
+      }
+      await page.goto(`${fastBase}/?g=${id}#k=${key}`);
+      await page.waitForSelector('.target.corner');
+      const middle = async loc => { const b = await loc.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+      const hut = page.locator('[data-item="hut"] .piece-icon');
+      const before = await page.locator('.building').count();
+      // Back over the shop: put away, nothing built
+      const from = await middle(hut);
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      await page.mouse.move(from[0] - 300, from[1] + 40, { steps: 4 });
+      assert.equal(await page.locator('.held-piece').count(), 1, 'the piece follows the pointer');
+      await page.mouse.move(...from, { steps: 4 });
+      await page.mouse.up();
+      assert.equal(await page.locator('.held-piece').count(), 0);
+      assert.equal(await page.locator('.shop-item.picked').count(), 0, 'put away');
+      // Near a lit corner (not quite on it): it snaps there, shows as it will stand, and is built
+      const spot = page.locator('.target.corner').nth(12);
+      const move = await spot.getAttribute('data-move');
+      const [x, y] = await middle(spot);
+      await page.mouse.move(...await middle(hut));
+      await page.mouse.down();
+      await page.mouse.move(x - 60, y - 40, { steps: 3 });
+      await page.mouse.move(x + 9, y + 7, { steps: 3 });
+      assert.equal(await page.locator('.target.near').getAttribute('data-move'), move, 'the nearest spot');
+      assert.equal(await page.locator('.layer-ghost .figure').count(), 1, 'a preview on it');
+      await page.mouse.up();
+      await page.waitForSelector(`.building[data-corner="${move.split(' ')[1]}"]`);
+      assert.equal(await page.locator('.layer-buildings .building').count(), before + 1);
+      assert.equal(await page.evaluate(() => getSelection().toString()), '', 'dragging selects no text');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  for (const still of [false, true]) {
+    test(`${name}: ${still ? 'with reduced motion no cards fly' : 'cards fly to whoever a roll paid'}, and the hand and dice end up right`, async () => {
+      const { browser, page, errors } = await open(type);
+      try {
+        if (still) await page.emulateMedia({ reducedMotion: 'reduce' });
+        const { id, seat, key } = await (await fetch(fastBase + '/api/games', { method: 'POST', body: JSON.stringify({ seats: [{ kind: 'person', name: 'Tester' }, { kind: 'bot' }], settings: { win: 20 } }) })).json();
+        const state = async () => (await (await fetch(`${fastBase}/api/games/${id}?k=${key}`)).json()).view;
+        await page.goto(`${fastBase}/?g=${id}#k=${key}`);
+        await page.waitForSelector('#board svg');
+        // Count every card that ever takes off
+        await page.evaluate(() => {
+          window.flown = 0;
+          new MutationObserver(l => { for (const m of l) for (const n of m.addedNodes) if (n.className === 'flyer') window.flown++; }).observe(document.querySelector('#fx'), { childList: true });
+        });
+        // Play on (rolling, never building) until a roll of ours has paid us
+        // Our setup Huts go where the numbers come up most, so that's soon whatever the island (nothing left to luck)
+        const { board } = await (await fetch(`${fastBase}/api/games/${id}?k=${key}`)).json();
+        const OFF = [[0, -2], [1, -1], [1, 1], [0, 2], [-1, 1], [-1, -1]];
+        const worth = m => { const [x, y] = board.corners[m.split(' ')[1]]; return board.island.hexes.filter(h => h.number && OFF.some(([dx, dy]) => 2 * h.q + h.r + dx === x && 3 * h.r + dy === y)).reduce((n, h) => n + 6 - Math.abs(7 - h.number), 0); };
+        let paid = false, v = await state();
+        for (const end = Date.now() + 40_000; Date.now() < end && !paid; ) {
+          v = await state();
+          if (v.toAct !== seat) { await new Promise(r => setTimeout(r, 5)); continue; }
+          const move = v.legal.find(m => m === 'roll') ?? v.legal.find(m => m === 'end') ?? (v.phase === 'setupHut' ? v.legal.reduce((a, b) => (worth(b) > worth(a) ? b : a)) : v.legal[0]);
+          await fetch(`${fastBase}/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k: key, move }) });
+          if (move !== 'roll') continue;
+          const after = await state();
+          paid = after.lastRoll !== 7 && after.hand.some((n, r) => n > v.hand[r]);
+          v = after;
+        }
+        assert.ok(paid, 'a roll paid us');
+        await page.waitForSelector('#roll-show.landed');
+        // Only the rolled face shows on each die
+        const faces = await page.$$eval('#roll-show .die', ds => ds.map(d => {
+          const seen = [...d.querySelectorAll('.face')].filter(f => getComputedStyle(f).visibility === 'visible');
+          return [seen.length, seen[0]?.querySelectorAll('.pip').length];
+        }));
+        assert.deepEqual(faces, v.dice.map(n => [1, n]));
+        // Once everything has landed: nothing left in the air, and the hand shows the real counts
+        await page.waitForFunction(() => !document.querySelector('.flyer') && [...document.querySelectorAll('#hand .card')].every(c => c.querySelector('b').textContent === c.dataset.count), null, { timeout: 8000 });
+        assert.deepEqual(await page.$$eval('#hand .card', l => l.map(c => Number(c.dataset.count))), v.hand);
+        const flown = await page.evaluate(() => window.flown);
+        assert.ok(still ? flown === 0 : flown > 0, `${flown} cards flew`);
+        assert.ok(!(await page.textContent('#can-build')).includes('Ship'), 'no ships in a classic game');
+        assert.deepEqual(errors, []);
+      } finally {
+        await browser.close();
+      }
+    });
+  }
 
   // Bug report 21: "Settlers Of Sorrow" showed as "Settlers Of ..."
   test(`${name}: long player names show whole, on a desktop and a phone`, async () => {

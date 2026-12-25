@@ -4,7 +4,9 @@
 //
 // Your seat's key comes in the link's #k=... part (never sent to the server in the address), then is
 // kept in this browser (localStorage) so a reload finds your seat again.
-import { islandSvg, el, centre, point, hexPoints, pips, terrainName, marketTag, TERRAIN_RESOURCE, RESOURCES, SIZE } from './board.js';
+import { islandSvg, dressHex, el, centre, point, hexPoints, terrainName, marketTag, CORNERS, TERRAIN_RESOURCE, RESOURCES, SIZE } from './board.js';
+import { icon, piece, pieceIcon } from './art.js';
+import { still, fly, bump, floatText, glide, forget, ring, shine, callout, cube, throwCube, confetti, PIPS } from './fx.js';
 
 const $ = id => document.getElementById(id);
 const COLOURS = ['Red', 'Blue', 'Orange', 'Purple', 'Green', 'Brown'];
@@ -451,6 +453,7 @@ async function game(gameId) {
     if (e.key === 'Escape' && mode) { mode = null; moveFrom = null; render(snap); }
   });
   for (const t of document.querySelectorAll('[role="tab"]')) t.addEventListener('click', () => showTab(t.dataset.tab));
+  $('shop').addEventListener('pointerdown', dragFromShop);
   $('tab-trade').addEventListener('click', openTrade);
   $('trade-close').addEventListener('click', () => $('trade-window').close());
   // A click outside the window closes it (its content is all inside .trade-inner)
@@ -584,9 +587,11 @@ function drawBoard() {
     site.append(el('title', {}, 'A bridge site: only a bridge goes here (Timber + 2 Copper, 3 coins)'));
     svg.append(site);
   }
-  layers = { roads: el('g'), buildings: el('g'), squall: el('g'), targets: el('g') };
-  svg.append(layers.roads, layers.buildings, layers.squall, layers.targets);
+  // From the bottom up. The clickable spots stay on top; the preview of a piece and the effects never take a click
+  layers = Object.fromEntries(['roads', 'walls', 'buildings', 'knights', 'squall', 'ghost', 'fx', 'targets'].map(n => [n, el('g', { class: `layer-${n}` })]));
+  svg.append(...Object.values(layers));
   $('board').replaceChildren(svg);
+  previewPieces();
 }
 
 const cornerAt = c => point(board.corners[c]);
@@ -642,6 +647,7 @@ function render(data) {
   drawDice(v);
   rollNoteDone(v);
   showRoll(v, before);
+  showMoves(v, before);
   showBought(v, before);
   drawChoices(v);
   placeChoices(v);
@@ -662,6 +668,7 @@ function render(data) {
   document.body.dataset.phase = v.phase;
   document.body.dataset.myTurn = String(v.toAct === v.you && v.phase !== 'over');
   document.body.dataset.offered = String(!!offered);
+  if (v.you !== null) document.body.style.setProperty('--me', `var(--p${v.you})`);
 }
 
 // Fog Islands: hexes revealed since the island was drawn get their terrain and number
@@ -677,14 +684,7 @@ function applyRevealed(v) {
     poly.dataset.terrain = terrain;
     const resource = TERRAIN_RESOURCE[terrain];
     poly.querySelector('title').textContent = terrain === 'sea' ? 'Sea' : `${terrainName(terrain)}${resource ? ` (${resource})` : ''}${number ? `, ${number}` : ''}`;
-    if (number) {
-      const c = centre(hex);
-      poly.after(
-        el('circle', { cx: c.x, cy: c.y, r: SIZE * 0.42, class: 'token', 'data-number': number, 'data-token': h }),
-        el('text', { x: c.x, y: c.y - 2, class: `number${pips(number) === 5 ? ' strong' : ''}` }, number),
-        el('text', { x: c.x, y: c.y + 12, class: 'pips' }, '•'.repeat(pips(number))),
-      );
-    }
+    dressHex($('board').firstElementChild, hex, h);
   }
 }
 
@@ -692,24 +692,45 @@ function applyRevealed(v) {
 function drawPieces(v, before) {
   const had = new Set(before ? [...before.roads.map(r => `e${r[0]}:${r[2]}`), ...before.buildings.map(b => `c${b[0]}:${b[2]}`)] : []);
   const glow = k => (before && !had.has(k) ? ' new' : '');
-  layers.roads.replaceChildren();
-  for (const [e, p, kind] of v.roads) {
-    const [a, b] = edgeEnds(e);
+  // A piece that hasn't changed keeps its element, so one that's still dropping in isn't cut short
+  const kept = (layer, pieces) => {
+    const old = new Map([...layer.children].map(n => [n.dataset.key, n]));
+    layer.replaceChildren(...pieces.map(([k, make]) => {
+      const node = old.get(k) ?? make();
+      node.dataset.key = k;
+      return node;
+    }));
+  };
+  kept(layers.roads, v.roads.map(([e, p, kind]) => {
     const broken = (v.damaged ?? []).includes(e) ? ' damaged' : '';
     const bridge = (v.rivers?.bridges ?? []).includes(e);
-    const line = el('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `road${kind === 2 ? ' ship' : ''}${bridge ? ' bridge' : ''}${broken} p${p}${glow(`e${e}:${kind}`)}`, 'data-edge': e });
-    line.append(el('title', {}, `${nameOf(p)}'s ${bridge ? 'bridge' : kind === 2 ? 'ship' : 'Path'}`));
-    layers.roads.append(line);
-  }
-  layers.buildings.replaceChildren();
-  for (const [c, p, kind] of v.buildings) {
-    const { x, y } = cornerAt(c);
-    const piece = kind === 2
-      ? el('rect', { x: x - 9, y: y - 9, width: 18, height: 18, rx: 2, class: `building lodge p${p}${glow(`c${c}:${kind}`)}`, 'data-corner': c })
-      : el('circle', { cx: x, cy: y, r: 7.5, class: `building hut p${p}${glow(`c${c}:${kind}`)}`, 'data-corner': c });
-    piece.append(el('title', {}, `${nameOf(p)}'s ${kind === 2 ? 'Lodge' : 'Hut'}`));
-    layers.buildings.append(piece);
-  }
+    const war = (v.warships ?? []).includes(e) ? ' warship' : '';
+    const cls = `${kind === 2 ? ' ship' : ''}${bridge ? ' bridge' : ''}${war}${broken} p${p}`;
+    return [`e${e}${cls}`, () => {
+      const [a, b] = edgeEnds(e);
+      const fresh = glow(`e${e}:${kind}`);
+      const ends = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+      const g = el('g');
+      if (kind !== 2) g.append(el('line', { ...ends, class: `road-edge${bridge ? ' bridge' : ''}` }));
+      const line = el('line', { ...ends, class: `road${cls}${fresh}`, 'data-edge': e });
+      if (fresh && kind !== 2 && !broken) line.setAttribute('pathLength', 1);   // (it's drawn from end to end)
+      line.append(el('title', {}, `${nameOf(p)}'s ${bridge ? 'bridge' : kind === 2 ? 'ship' : 'Path'}`));
+      g.append(line);
+      if (kind === 2) g.append(piece('ship', (a.x + b.x) / 2, (a.y + b.y) / 2 - 2, `figure p${p}${fresh}`));
+      return g;
+    }];
+  }));
+  kept(layers.buildings, v.buildings.map(([c, p, kind]) => {
+    const name = kind === 2 ? 'lodge' : 'hut';
+    return [`c${c}:${kind}:${p}`, () => {
+      const { x, y } = cornerAt(c);
+      const fresh = glow(`c${c}:${kind}`);
+      const g = piece(name, x, y, `building ${name} p${p}${fresh}`, { 'data-corner': c });
+      g.append(el('title', {}, `${nameOf(p)}'s ${kind === 2 ? 'Lodge' : 'Hut'}`));
+      if (fresh) ring(layers.fx, x, y + 4, '', 260);
+      return g;
+    }];
+  }));
   drawCityPieces(v);
   layers.squall.replaceChildren();
   // Raider attack: raiders on the coast (conquered at 3: the hex greys), knights on edges
@@ -735,6 +756,7 @@ function drawPieces(v, before) {
   if (v.explore) {
     const x = v.explore;
     const perEdge = {};
+    if (before?.explore && before.explore.ships.length !== x.ships.length) forget('boat');   // (numbered anew)
     x.ships.forEach(([owner, e, cargo], i) => {
       const [a, b] = edgeEnds(e);
       const k = (perEdge[e] = (perEdge[e] ?? -1) + 1);
@@ -744,6 +766,7 @@ function drawPieces(v, before) {
       g.append(el('rect', { x: mx - 9, y: my - 6, width: 18, height: 12, rx: 5 }), el('text', { x: mx, y: my + 4 }, letters));
       g.append(el('title', {}, `${nameOf(owner)}'s ship${letters ? ` carrying ${cargo.filter(c => c).map(c => ['', 'a settler', 'a crew', 'a fish haul', 'a spice sack'][c]).join(' and ')}` : ''}`));
       layers.squall.append(g);
+      glide(g, `boat${i}`, mx, my);
     });
     for (const [owner, h] of x.pirates) {
       const c = centre(board.island.hexes[h]);
@@ -777,6 +800,7 @@ function drawPieces(v, before) {
       g.append(el('rect', { x: x - 8 + s * 2, y: y + 6, width: 16, height: 10, rx: 2 }), el('text', { x: x + s * 2, y: y + 14 }, cargo ? cargo[0].toUpperCase() : ''));
       g.append(el('title', {}, `${nameOf(s)}'s wagon (level ${level}${cargo ? `, carrying ${cargo}` : ', empty'}, ${delivered} delivered)`));
       layers.squall.append(g);
+      glide(g, `cart${s}`, x, y);
     });
   }
   // Merchant trains: each wagon, a short block along its edge
@@ -792,7 +816,19 @@ function drawPieces(v, before) {
     // Dashes that fit the circle exactly (bug report 11: 3 + 3 left a longer dash where it closes)
     const around = 2 * Math.PI * SIZE * 0.6;
     const dash = around / (2 * Math.round(around / 6));
-    layers.squall.append(el('circle', { cx: sq.x, cy: sq.y, r: SIZE * 0.6, 'stroke-dasharray': `${dash} ${dash}`, class: `squall${before && before.squall !== v.squall ? ' new' : ''}` }));
+    const storm = el('g', { class: 'storm' });
+    storm.append(
+      el('circle', { cx: sq.x, cy: sq.y, r: SIZE * 0.6, class: 'squall-cloud' }),
+      el('circle', { cx: sq.x, cy: sq.y, r: SIZE * 0.6, 'stroke-dasharray': `${dash} ${dash}`, class: `squall${before && before.squall !== v.squall ? ' new' : ''}` }),
+    );
+    // Three curling arms, turning slowly
+    const arms = el('g', { transform: `translate(${sq.x} ${sq.y})` });
+    const turning = el('g', { class: 'squall-arms' });
+    for (const turn of [0, 120, 240]) turning.append(el('path', { d: 'M15 0 A15 15 0 0 1 -4 14.5 Q3 21 14 17', transform: `rotate(${turn})` }));
+    arms.append(turning);
+    storm.append(arms);
+    layers.squall.append(storm);
+    glide(storm, 'squall', sq.x, sq.y);
   }
   // The Pirate Islands: the fleet, each fortress (lairs left) and beachhead, and warships
   if (v.fleet !== null && v.fleet !== undefined) {
@@ -800,6 +836,7 @@ function drawPieces(v, before) {
     const fleet = el('rect', { x: fc.x - 11, y: fc.y - 11, width: 22, height: 22, rx: 4, class: `fleet${before && before.fleet !== v.fleet ? ' new' : ''}`, 'data-fleet': v.fleet });
     fleet.append(el('title', {}, 'The pirate fleet: it sails by the lower die and attacks the players with buildings on its hex'));
     layers.squall.append(fleet);
+    glide(fleet, 'fleet', fc.x, fc.y);
   }
   (v.forts ?? []).forEach(([fort, lairs, taken, beach], s) => {
     const f = cornerAt(fort);
@@ -813,10 +850,6 @@ function drawPieces(v, before) {
     flag.append(el('title', {}, `${nameOf(s)}'s beachhead: a Hut may go here once their line reaches it`));
     layers.squall.append(flag);
   });
-  for (const e of v.warships ?? []) {
-    const line = layers.roads.querySelector(`[data-edge="${e}"]`);
-    if (line) line.classList.add('warship');
-  }
   // Wonders: the wall (W), bridge (B) and no-setup (×) markers on their corners
   for (const [c, kind] of v.markers ?? []) {
     const { x, y } = cornerAt(c);
@@ -849,6 +882,7 @@ function drawPieces(v, before) {
     const pirate = el('circle', { cx: pc.x, cy: pc.y, r: SIZE * 0.45, class: `pirate${before && before.pirate !== v.pirate ? ' new' : ''}`, 'data-pirate': v.pirate });
     pirate.append(el('title', {}, 'The pirate: no ships may be built or moved on this hex\'s edges'));
     layers.squall.append(pirate);
+    glide(pirate, 'pirate', pc.x, pc.y);
   }
 }
 
@@ -856,26 +890,28 @@ function drawPieces(v, before) {
 // when active) and the merchant
 function drawCityPieces(v) {
   if (!v.city) return;
+  layers.walls.replaceChildren();
+  layers.knights.replaceChildren();
   for (const c of v.city.walls) {
     const { x, y } = cornerAt(c);
     const owner = v.buildings.find(b => b[0] === c)?.[1] ?? 0;
-    const wall = el('rect', { x: x - 13, y: y - 13, width: 26, height: 26, rx: 3, class: `wall p${owner}`, 'data-wall': c });
+    const wall = el('rect', { x: x - 15, y: y - 18, width: 31, height: 30, rx: 4, class: `wall p${owner}`, 'data-wall': c });
     wall.append(el('title', {}, `${nameOf(owner)}'s wall: +2 to their hand limit`));
-    layers.buildings.prepend(wall);
+    layers.walls.append(wall);
   }
   v.city.metro.forEach((m, t) => {
     if (!m) return;
     const { x, y } = cornerAt(m[0]);
     const star = el('text', { x, y: y + 4, class: 'metro', 'data-metro': t }, '★');
     star.append(el('title', {}, `${nameOf(m[1])}'s ${TRACKS[t][0]} metropolis: +2 Renown, can't be pillaged`));
-    layers.buildings.append(star);
+    layers.knights.append(star);
   });
   for (const [c, p, level, active, fresh] of v.city.knights) {
     const { x, y } = cornerAt(c);
     const g = el('g', { class: `knight p${p}${active ? ' active' : ''}`, 'data-knight': c });
     g.append(el('circle', { cx: x, cy: y, r: 8 }), el('text', { x, y: y + 4 }, String(level)));
     g.append(el('title', {}, `${nameOf(p)}'s ${KNIGHT_NAMES[level]} knight (${active ? (fresh ? 'active from next turn' : 'active') : 'inactive'})`));
-    layers.buildings.append(g);
+    layers.knights.append(g);
   }
   if (v.city.merchant) {
     const [h, owner] = v.city.merchant;
@@ -887,7 +923,6 @@ function drawCityPieces(v) {
 }
 
 // The last roll as two dice faces (pips on a 3 × 3 grid)
-const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 function dieFace(die, n) {
   die.replaceChildren(...Array.from({ length: 9 }, (_, i) => {
     const pip = document.createElement('span');
@@ -900,7 +935,7 @@ function dieFace(die, n) {
 // A new roll, big over the board (bug report 10: the turn bar's small dice went unnoticed). The dice tumble
 // for a moment, land on the real faces with the total under them in the roller's colour, then fade. It never
 // takes a click (pointer-events: none) and, with reduced motion, simply appears and fades.
-const ROLL_TUMBLE_MS = 600;
+const ROLL_TUMBLE_MS = 850;
 const ROLL_SHOW_MS = 2600;
 let rollTimers = [];
 function rollShow(seat, dice, total, who) {
@@ -908,8 +943,8 @@ function rollShow(seat, dice, total, who) {
   for (const t of rollTimers) clearTimeout(t);
   rollTimers = [];
   askFrom = Date.now() + ROLL_TUMBLE_MS + 900;
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const faces = dice.map(() => Object.assign(document.createElement('span'), { className: 'die big' }));
+  const quiet = still();
+  const faces = dice.map(cube);
   const sum = Object.assign(document.createElement('span'), { className: `roll-total p${seat}`, textContent: total });
   const line = Object.assign(document.createElement('span'), { className: 'roll-who', textContent: total === 7 ? `${who} rolled 7: the squall moves!` : `${who} rolled` });
   const row = Object.assign(document.createElement('span'), { className: 'roll-dice' });
@@ -918,19 +953,17 @@ function rollShow(seat, dice, total, who) {
   box.className = `roll-show${total === 7 ? ' seven' : ''}`;
   box.dataset.total = total;
   box.hidden = false;
+  // Until the dice land, the turn bar and the text over the board keep the result to themselves
   const land = () => {
-    faces.forEach((f, k) => dieFace(f, dice[k]));
+    delete document.body.dataset.rolling;
     box.classList.add('landed');
   };
-  if (still) land();
+  if (quiet) land();
   else {
-    // Random faces while tumbling, for the look only: the real roll is the server's
     box.classList.add('tumbling');
-    const spin = () => faces.forEach(f => dieFace(f, 1 + Math.floor(Math.random() * 6)));
-    spin();
-    const every = setInterval(spin, 75);
-    rollTimers.push(setTimeout(() => { clearInterval(every); box.classList.remove('tumbling'); land(); }, ROLL_TUMBLE_MS));
-    rollTimers.push(every);
+    document.body.dataset.rolling = 'true';
+    faces.forEach((f, k) => throwCube(f, k, ROLL_TUMBLE_MS));
+    rollTimers.push(setTimeout(() => { box.classList.remove('tumbling'); land(); }, ROLL_TUMBLE_MS));
   }
   rollTimers.push(setTimeout(() => box.classList.add('leaving'), ROLL_SHOW_MS - 400));
   rollTimers.push(setTimeout(() => { box.hidden = true; box.className = 'roll-show'; }, ROLL_SHOW_MS));
@@ -988,6 +1021,7 @@ function showRoll(v, before) {
       if (Number(t.dataset.token) === v.squall) continue;
       void t.getBoundingClientRect();   // restart the animation
       t.classList.add('flash');
+      shine(layers.fx, hexPoints(board.island.hexes[t.dataset.token]), ROLL_TUMBLE_MS);
     }
   }
   const who = last.seat === v.you ? 'You' : nameOf(last.seat);
@@ -1006,6 +1040,106 @@ function showRoll(v, before) {
     text += ` The bank ran short of ${v.short.map(r => RESOURCES[r]).join(' and ')}: nobody got ${v.short.length > 1 ? 'those' : 'it'}, unless only one player was owed it (they got what was left).`;
   }
   rollToast(text, last);
+  dealOut(v, before.view, total);
+}
+
+// ---------- What just happened, as movement ----------
+
+const seatCard = s => document.querySelector(`#players [data-seat="${s}"]`);
+// Where a player's cards of a kind are: in your hand, or at anyone else's name
+const cardsOf = (s, kind) => (s === snap.view.you && document.querySelector(`#hand .card.r${kind}`)) || seatCard(s);
+// A place on the board, in window pixels
+function onScreen({ x, y }) {
+  const m = $('board').firstElementChild.getScreenCTM();
+  return { x: m.a * x + m.e, y: m.d * y + m.f };
+}
+const cornerHexes = c => {
+  const [x, y] = board.corners[c];
+  return board.island.hexes.filter(h => CORNERS.some(([dx, dy]) => 2 * h.q + h.r + dx === x && 3 * h.r + dy === y));
+};
+
+// Cards on their way to your hand: its counts wait for them to land ({ kind: how many })
+let arriving = {};
+
+// After a roll, a card flies from each hex that paid to whoever got it. How many each player got is read from
+// the hands (the bank may have run out, a Lodge may have been paid less), never worked out from the board alone.
+function dealOut(v, was, total) {
+  if (still() || total === 7) return;
+  const cards = view => [...view.hand, ...(view.city?.goods ?? [])];
+  const mine = v.hand && was.hand ? cards(v).map((n, k) => Math.max(0, n - cards(was)[k])) : null;
+  const left = v.players.map((p, s) => Math.max(0, p.cards - was.players[s].cards));
+  const paid = [];
+  for (const [c, s, kind] of v.buildings) {
+    if (!left[s]) continue;
+    for (const h of cornerHexes(c)) {
+      const k = RESOURCES.indexOf(TERRAIN_RESOURCE[h.terrain]);
+      if (h.number !== total || k < 0 || board.island.hexes[v.squall] === h) continue;
+      for (let i = 0; i < kind && left[s] > 0; i++) {
+        let what = k;
+        if (s === v.you && mine) {
+          if (!mine[k]) what = mine.findIndex((n, j) => j > 4 && n > 0);   // (a Lodge's second card in a city game)
+          if (what < 0) break;
+          mine[what]--;
+        } else if (v.city && i > 0) what = null;   // which one it was isn't known here: its back
+        left[s]--;
+        paid.push([s, what, onScreen(centre(h))]);
+      }
+    }
+  }
+  arriving = {};
+  if (v.hand) for (const [s, k] of paid) if (s === v.you) arriving[k] = (arriving[k] ?? 0) + 1;
+  // Once the hand and the players are drawn, further down this update
+  queueMicrotask(() => paid.forEach(([s, k, from], i) => {
+    fly(from, cardsOf(s, k), k === null ? 'back' : CARD_NAMES[k], {
+      delay: ROLL_TUMBLE_MS + 150 + Math.min(i * 90, 900),
+      landed: () => {
+        if (s === snap.view.you && arriving[k]) { arriving[k]--; drawHand(snap.view); }
+        bump(cardsOf(s, k));
+      },
+    });
+  }));
+}
+
+// Everything else since the last update: what was paid for a piece, trades, thefts, titles and Renown
+function showMoves(v, before) {
+  if (!before || still()) return;
+  const was = before.view;
+  const seen = before.log.at(-1)?.n ?? 0;
+  const names = counts => counts.flatMap((n, k) => Array.from({ length: Math.min(n, 4) }, () => k));
+  const send = (kinds, from, to, delay = 0) => kinds.forEach((k, i) => fly(from(k), to(k), k === null ? 'back' : CARD_NAMES[k], { delay: delay + i * 80, landed: () => bump(to(k)?.isConnected ? to(k) : null) }));
+  // (After this update is drawn, so a card flies to where things are now)
+  queueMicrotask(() => {
+    const middle = () => $('board').firstElementChild;
+    const bank = () => $('tab-trade');
+    for (const e of snap.log.filter(x => x.n > seen).slice(-6)) {
+      const [word, a, b] = e.move.split(' ');
+      const me = e.seat, other = Number(a);
+      const swap = (by, to, give, get) => { send(names(give), k => cardsOf(by, k), k => cardsOf(to, k)); send(names(get), k => cardsOf(to, k), k => cardsOf(by, k), 150); };
+      const o = was.offer;
+      if (['hut', 'lodge', 'path', 'ship'].includes(word) && was.phase === 'main') {
+        const at = word === 'hut' || word === 'lodge' ? cornerAt(other) : edgeEnds(other)[0];
+        send(names(SHOP.find(i => i.key === word).cost), k => cardsOf(me, k), () => onScreen(at));
+      } else if (word === 'trade') {
+        send([Number(a)], k => cardsOf(me, k), bank);
+        send([Number(b)], bank, k => cardsOf(me, k), 300);
+      } else if (word === 'deal' && o) swap(o.by, other, o.give, o.get);
+      else if (word === 'accept' && o?.counters[other]) swap(o.by, other, o.counters[other].give, o.counters[other].get);
+      else if (word === 'answer' && b === 'yes' && o?.open) swap(o.by, other, o.give, o.get);
+      else if (word === 'steal' || word === 'rob') send([null], () => seatCard(other), () => seatCard(me));
+      else if (word === 'discard') send(Object.keys(e.lost ?? { [a]: 1 }).map(Number), k => cardsOf(me, k), middle);
+      else if (word === 'take' && a < 5) send([Number(a)], middle, k => cardsOf(me, k));
+      else if (word === 'buy') fly($('tab-build'), seatCard(me), 'project', { landed: () => bump(seatCard(me)) });
+      else if (word === 'play') callout(`${me === v.you ? 'You' : nameOf(me)} played ${projectName(v, a)}`, `p${me}`);
+    }
+    v.players.forEach((p, s) => {
+      const more = p.renown - (was.players[s]?.renown ?? p.renown);
+      if (more) floatText(seatCard(s)?.querySelector('.renown'), `${more > 0 ? '+' : '−'}${Math.abs(more)} ★`, more > 0 ? 'good' : 'bad');
+    });
+    for (const t of v.titles ?? []) {
+      const had = (was.titles ?? []).find(x => x.name === t.name)?.holder;
+      if (t.holder !== null && t.holder !== undefined && t.holder !== had) callout(`${t.holder === v.you ? 'You take' : `${nameOf(t.holder)} takes`} ${TITLE_NAMES[t.name] ?? t.name}`, `p${t.holder}`);
+    }
+  });
 }
 
 // The event die's news: the raiders' step or landing, and who drew progress cards
@@ -1064,6 +1198,7 @@ function rollNoteDone(v) {
 // Clickable spots for the legal moves that are places on the board
 function drawTargets(v) {
   layers.targets.replaceChildren();
+  layers.ghost.replaceChildren();
   // On your main turn, only what you picked in the shop lights up; in setup, Road Crew's free
   // Paths and squall moves, every spot does
   // (Placing a market you took is always shown: it isn't bought in the shop)
@@ -1220,6 +1355,90 @@ function drawTargets(v) {
   }
 }
 
+// ---------- Placing a piece: a preview under the pointer, and dragging from the shop ----------
+
+const PLACED = { hut: 'corner', lodge: 'corner', path: 'edge', ship: 'edge' };
+
+// The piece as it would stand on a lit spot, see-through
+function preview(target) {
+  layers.ghost.replaceChildren();
+  const [word, n] = (target?.dataset.move ?? '').split(' ');
+  if (!PLACED[word] || snap.view.you === null) return;
+  const mine = `p${snap.view.you}`;
+  if (PLACED[word] === 'corner') {
+    const { x, y } = cornerAt(Number(n));
+    layers.ghost.append(piece(word, x, y, `figure ${mine}`));
+    return;
+  }
+  const [a, b] = edgeEnds(Number(n));
+  if (word === 'ship') layers.ghost.append(piece('ship', (a.x + b.x) / 2, (a.y + b.y) / 2 - 2, `figure ${mine}`));
+  else layers.ghost.append(el('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `figure-line ${mine}` }));
+}
+function previewPieces() {
+  const show = e => preview(e.target.closest('.target'));
+  layers.targets.addEventListener('pointerover', show);
+  layers.targets.addEventListener('focusin', show);
+  layers.targets.addEventListener('pointerout', () => layers.ghost.replaceChildren());
+  layers.targets.addEventListener('focusout', () => layers.ghost.replaceChildren());
+}
+
+// Dragging with a mouse or pen: the spots light up as the piece leaves the shop, it snaps to the nearest one, and
+// letting go there builds it. Let go over the shop to put it back; anywhere else the piece stays picked, to
+// click a spot. By touch the shop scrolls instead, and a tap on Build, then on a spot, does the same.
+const DRAG_FROM = 7, SNAP = 46;   // pixels
+function dragFromShop(down) {
+  const row = down.target.closest('.shop-item');
+  const key = row?.querySelector('[data-build]:enabled')?.dataset.build;
+  if (!key || TWO_STEP[key] || down.button !== 0 || down.pointerType === 'touch' || mode === key) return;
+  let held = null, near = null;
+  const nearest = e => {
+    let best = null, least = SNAP;
+    for (const t of layers.targets.querySelectorAll('[data-move]')) {
+      const r = t.getBoundingClientRect();
+      const d = Math.hypot(r.x + r.width / 2 - e.clientX, r.y + r.height / 2 - e.clientY);
+      if (d < least) { least = d; best = t; }
+    }
+    return best;
+  };
+  const move = e => {
+    if (!held) {
+      if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_FROM) return;
+      mode = key;
+      moveFrom = null;
+      render(snap);
+      held = Object.assign(document.createElement('div'), { className: 'held-piece' });
+      held.append(shopIcon(key));
+      $('fx').append(held);
+      document.body.classList.add('dragging');
+    }
+    near = nearest(e);
+    for (const t of layers.targets.children) t.classList.toggle('near', t === near);
+    preview(near);
+    held.classList.toggle('snapped', !!near);
+    held.style.transform = `translate(${e.clientX}px, ${e.clientY}px) translate(-50%, -70%)`;
+  };
+  const end = (e, dropped) => {
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    document.removeEventListener('pointercancel', cancel);
+    if (!held) return;
+    held.remove();
+    document.body.classList.remove('dragging');
+    // The click that follows letting go isn't one on the shop's button
+    const swallow = c => { c.stopPropagation(); c.preventDefault(); };
+    document.addEventListener('click', swallow, { capture: true, once: true });
+    setTimeout(() => document.removeEventListener('click', swallow, { capture: true }), 0);
+    near = dropped && mode === key ? nearest(e) : null;
+    if (near) send(near.dataset.move);
+    else if (!dropped || document.elementFromPoint(e.clientX, e.clientY)?.closest('.dock')) mode = null;
+    render(snap);
+  };
+  const up = e => end(e, true), cancel = e => end(e, false);
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+  document.addEventListener('pointercancel', cancel);
+}
+
 // Moves picked in two steps: [what kind of spot, the first step's tip, the second's]
 const TWO_STEP = {
   moveship: ['edge', 'Move this ship', 'Move the ship here'],
@@ -1338,6 +1557,8 @@ function button(text, move, extra = '') {
   b.type = 'button';
   b.textContent = text;
   if (extra) b.className = extra;
+  const kind = /^card r(\d)$/.exec(extra)?.[1];
+  if (kind) b.prepend(icon(CARD_NAMES[kind]));
   b.dataset.move = move;
   b.addEventListener('click', () => send(move));
   return b;
@@ -1424,6 +1645,14 @@ function placeChoices(v) {
   $('ask-title').textContent = ASK_TITLES[v.phase] ?? 'Your decision';
   $('ask-text').textContent = status(v).replace(/^Your turn: r/, 'R');
   ask.dataset.phase = v.phase;
+  $('ask-dice').hidden = !rolling || !!v.event;
+  if (rolling && !$('ask-dice').childElementCount) {
+    $('ask-dice').append(...[5, 6].map(n => {
+      const die = Object.assign(document.createElement('span'), { className: 'die' });
+      dieFace(die, n);
+      return die;
+    }));
+  }
 }
 
 // Merchant trains: the vote's bid, as Fish and Grain steppers and a Bid button
@@ -1623,10 +1852,19 @@ function wonderItems(v) {
   });
 }
 
+// The picture beside a shop item, in your colour where it's a piece
+const SHOP_ART = { repair: 'path', bridge: 'path', moveship: 'ship', buildship: 'ship', harbour: 'lodge', wall: 'wall', recruit: 'shield', activate: 'shield', promote: 'shield', knightmove: 'shield', displace: 'shield', chase: 'shield' };
+const shopIcon = key => pieceIcon(/^(project|order)/.test(key) ? 'project' : key.startsWith('wonder') ? 'star' : SHOP_ART[key] ?? key, `p${snap.view.you ?? 0}`);
+
 function shopRow(v, item, button, reason) {
   const li = document.createElement('li');
   li.className = `shop-item${item.picked ? ' picked' : ''}${item.project ? ' project-item' : ''}`;
   li.dataset.item = item.key;
+  // A click anywhere on the row does what its button does
+  if (!button.disabled) {
+    li.classList.add('ready');
+    li.addEventListener('click', e => { if (!e.target.closest('button')) button.click(); });
+  }
   const name = document.createElement('strong');
   name.textContent = item.name;
   const note = document.createElement('span');
@@ -1638,14 +1876,15 @@ function shopRow(v, item, button, reason) {
     for (let i = 0; i < n; i++) {
       const chip = document.createElement('span');
       chip.className = `chip r${r}${(v.hand?.[r] ?? 0) > i ? '' : ' short'}`;
-      chip.textContent = RESOURCES[r];
+      chip.title = RESOURCES[r];
+      chip.append(icon(RESOURCES[r]), Object.assign(document.createElement('span'), { className: 'sr', textContent: RESOURCES[r] }));
       cost.append(chip);
     }
   });
   const why = document.createElement('span');
   why.className = 'why';
   why.textContent = reason && v.toAct === v.you && v.phase === 'main' ? reason : '';
-  li.append(name, note, cost, button, why);
+  li.append(shopIcon(item.key), name, note, cost, button, why);
   return li;
 }
 
@@ -1717,6 +1956,7 @@ function steppers(box, obj, side, other, max, redraw, own = false) {
     more.setAttribute('aria-label', `One more ${name}`);
     more.disabled = obj[side][r] >= max(r);
     more.addEventListener('click', () => { obj[side][r]++; obj[other][r] = 0; redraw(); });
+    count.prepend(icon(name));
     row.append(less, count, more);
     return row;
   }));
@@ -1727,7 +1967,7 @@ function cardTiles(counts) {
   const tiles = [...counts].map((n, r) => {
     if (!n) return null;
     const t = Object.assign(document.createElement('span'), { className: `tile card r${r}` });
-    t.append(Object.assign(document.createElement('b'), { textContent: n }), ' ', Object.assign(document.createElement('span'), { textContent: CARD_NAMES[r] }));
+    t.append(icon(CARD_NAMES[r]), Object.assign(document.createElement('b'), { textContent: n }), ' ', Object.assign(document.createElement('span'), { textContent: CARD_NAMES[r] }));
     return t;
   }).filter(Boolean);
   return tiles.length ? tiles : [Object.assign(document.createElement('span'), { className: 'note', textContent: 'Nothing yet' })];
@@ -1896,6 +2136,7 @@ function drawPlayers(v) {
     const li = document.createElement('li');
     li.className = `player p${s}${v.toAct === s && v.phase !== 'over' ? ' acting' : ''}${v.winner === s ? ' winner' : ''}`;
     li.title = COLOURS[s];
+    li.dataset.seat = s;
     const top = document.createElement('div');
     top.className = 'player-top';
     const dot = document.createElement('span');
@@ -1966,7 +2207,8 @@ function drawPlayers(v) {
       const [one, many] = TOKEN_NAMES[kind] ?? [`${kind} token`, `${kind} tokens`];
       if (n) facts.push(`${n} ${n === 1 ? one : many}`);
     }
-    info.append(facts.join(' · '));
+    info.append(...facts.flatMap((f, i) => [...(i ? [' '] : []), Object.assign(document.createElement('span'), { className: 'fact', textContent: f })]));
+    info.firstElementChild.prepend(icon('back'));
     (v.city?.metro ?? []).forEach((m, t) => {
       if (m?.[1] !== s) return;
       const badge = Object.assign(document.createElement('span'), { className: 'title-badge', textContent: `★ ${TRACKS[t][0]}`, title: `${TRACKS[t][0]} metropolis: 2 Renown` });
@@ -1983,7 +2225,16 @@ function drawPlayers(v) {
     li.append(top, bar, info);
     return li;
   }));
+  // The Renown bars grow from where they were
+  v.players.forEach((p, s) => {
+    const from = shownRenown[s];
+    shownRenown[s] = p.renown;
+    if (from === undefined || from === p.renown || still()) return;
+    const fill = seatCard(s).querySelector('.fill');
+    fill.animate([{ width: `${Math.min(100, (100 * from) / v.win)}%` }, { width: fill.style.width }], { duration: 700, easing: 'ease-out' });
+  });
 }
+const shownRenown = [];
 
 // Your hand as cards (count big, name small), and what you could build with it right now
 function drawHand(v) {
@@ -1997,13 +2248,15 @@ function drawHand(v) {
     li.dataset.count = count;
     li.dataset.resource = r;
     const n = document.createElement('b');
-    n.textContent = count;
+    const shown = Math.max(0, count - (arriving[i] ?? 0));   // (cards still in the air come when they land)
+    n.textContent = shown;
     const label = document.createElement('span');
     label.textContent = r;
-    li.append(n, label);
+    li.dataset.stack = Math.min(shown, 4);
+    li.append(icon(r), n, label);
     return li;
   }));
-  const affordable = SHOP.filter(item => !item.free && !item.repair && (!item.sea || seaGame()) && (!item.city || v.city) && (!item.rivers || v.rivers) && item.cost.every((n, r) => v.hand[r] >= n)).map(item => item.name);
+  const affordable = SHOP.filter(item => !item.free && !item.repair && (!item.sea || seaGame()) && (!item.city || v.city) && (!item.rivers || v.rivers) && (!item.explore || v.explore) && !(v.explore && item.key === 'lodge') && item.cost.every((n, r) => v.hand[r] >= n)).map(item => item.name);
   if (v.row.length || v.deck) {
     if (PROJECT_COST.every((n, r) => v.hand[r] >= n)) affordable.push('a project');
   }
@@ -2036,6 +2289,7 @@ function drawTrade(v) {
       b.type = 'button';
       b.textContent = label(r);
       b.className = `card r${r}`;
+      b.prepend(icon(kinds[r]));
       b.setAttribute('aria-pressed', String(r === chosen));
       b.addEventListener('click', () => { onPick(r); drawTrade(v); });
       return b;
@@ -2260,6 +2514,8 @@ function showGameOver(v) {
   store.set(`settlers.over.${id}`, '1');   // announced: a reload of the finished game doesn't repeat it
   box.showModal();
   $('game-over-close').focus();
+  // Once the popup has stopped growing (while it grows, the confetti would be cut to its size)
+  if (won !== null) setTimeout(() => confetti($('confetti'), ['#ffd400', '#d23c32', '#2a64d6', '#2f9a4e', '#ef8f12', '#8b3fb0']), 450);
 }
 
 // The log, oldest at the top and newest at the bottom, numbered from the game's start (bug report 12). It
