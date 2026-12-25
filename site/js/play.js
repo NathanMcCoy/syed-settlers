@@ -692,14 +692,17 @@ function applyRevealed(v) {
 function drawPieces(v, before) {
   const had = new Set(before ? [...before.roads.map(r => `e${r[0]}:${r[2]}`), ...before.buildings.map(b => `c${b[0]}:${b[2]}`)] : []);
   const glow = k => (before && !had.has(k) ? ' new' : '');
-  // A piece that hasn't changed keeps its element, so one that's still dropping in isn't cut short
+  // A piece that hasn't changed stays exactly where it is on the page: taking it off and putting it back,
+  // even the same element, would play its dropping-in again
   const kept = (layer, pieces) => {
     const old = new Map([...layer.children].map(n => [n.dataset.key, n]));
-    layer.replaceChildren(...pieces.map(([k, make]) => {
-      const node = old.get(k) ?? make();
+    for (const [k, make] of pieces) {
+      if (old.delete(k)) continue;
+      const node = make();
       node.dataset.key = k;
-      return node;
-    }));
+      layer.append(node);
+    }
+    for (const gone of old.values()) gone.remove();
   };
   kept(layers.roads, v.roads.map(([e, p, kind]) => {
     const broken = (v.damaged ?? []).includes(e) ? ' damaged' : '';
@@ -824,6 +827,7 @@ function drawPieces(v, before) {
     // Three curling arms, turning slowly
     const arms = el('g', { transform: `translate(${sq.x} ${sq.y})` });
     const turning = el('g', { class: 'squall-arms' });
+    turning.style.animationDelay = `${-(performance.now() % 9000)}ms`;   // drawn anew on each update: carry on turning
     for (const turn of [0, 120, 240]) turning.append(el('path', { d: 'M15 0 A15 15 0 0 1 -4 14.5 Q3 21 14 17', transform: `rotate(${turn})` }));
     arms.append(turning);
     storm.append(arms);

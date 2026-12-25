@@ -1090,6 +1090,38 @@ for (const [name, type] of Object.entries(BROWSERS)) {
     }
   });
 
+  // Each update used to put every piece back on the board, so all of them dropped in again
+  test(`${name}: a piece drops in once: later pieces don't replay it`, async () => {
+    const { browser, page, errors } = await open(type);
+    try {
+      const { id, seat, key, invites } = await (await fetch(fastBase + '/api/games', { method: 'POST', body: JSON.stringify({ seats: [{ kind: 'person', name: 'Tester' }, { kind: 'person', name: 'Friend' }] }) })).json();
+      const keys = { [seat]: key, [invites[0].seat]: invites[0].key };
+      const view = async k => (await (await fetch(`${fastBase}/api/games/${id}?k=${k}`)).json()).view;
+      await page.goto(`${fastBase}/?g=${id}#k=${key}`);
+      await page.waitForSelector('#board svg');
+      await page.evaluate(() => {
+        window.drops = {};
+        document.addEventListener('animationstart', e => {
+          const piece = e.target.closest('.layer-buildings > *, .layer-roads > *');
+          if (piece) window.drops[piece.dataset.key] = (window.drops[piece.dataset.key] ?? 0) + 1;
+        });
+      });
+      // The whole setup, one piece at a time: 4 Huts and 4 Paths
+      for (let n = 1; n <= 8; n++) {
+        const { toAct } = await view('');
+        await fetch(`${fastBase}/api/games/${id}/move`, { method: 'POST', body: JSON.stringify({ k: keys[toAct], move: (await view(keys[toAct])).legal[0] }) });
+        await page.waitForFunction(k => document.querySelectorAll('.layer-buildings > *, .layer-roads > *').length === k, n);
+        await page.waitForTimeout(120);
+      }
+      const drops = await page.evaluate(() => window.drops);
+      assert.equal(Object.keys(drops).length, 8, 'every piece animated');
+      assert.deepEqual(Object.entries(drops).filter(([, n]) => n !== 1), [], 'and only once');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test(`${name}: a piece dragged from the shop snaps to a lit spot and is built; dropped back on the shop it isn't`, async () => {
     const { browser, page, errors } = await open(type);
     try {
